@@ -1,7 +1,7 @@
 <script lang="ts">
 	import ActionPicker from '../ActionPicker.svelte';
 	import Switch from '../ui/Switch.svelte';
-	import { DIAGONALS, GESTURES, NORMALLY, type ButtonId } from '../actions';
+	import { DIAGONALS, GESTURES, NORMALLY, summarize, type ButtonId } from '../actions';
 	import { app } from '../state.svelte';
 	import type { BindingView } from '../types';
 
@@ -19,21 +19,47 @@
 	let saved = $derived(JSON.stringify(app.config?.buttons[button] ?? null));
 	let binding = $derived(JSON.parse(saved) as BindingView | null);
 	let gestures = $derived<Record<string, string>>(binding?.kind === 'gestures' ? binding.gestures : {});
-	let mode = $derived.by((): Mode => {
-		if (!binding) return 'normal';
-		if (binding.kind === 'direct') return 'one';
-		return binding.gestures.toggle ? 'toggle' : 'gestures';
-	});
+	let savedMode = $derived(modeOf(binding));
+	// A mode picked but not saved yet, while it still needs an action.
+	let mode = $derived(savedMode);
 	let showDiagonals = $state(false);
 	let diagonals = $derived(showDiagonals || DIAGONALS.some((d) => d.key in gestures));
+	/** The last setup before "As it comes", so picking a mode again brings it back. */
+	let kept: BindingView | null = null;
+
+	function modeOf(b: BindingView | null): Mode {
+		if (!b) return 'normal';
+		if (b.kind === 'direct') return 'one';
+		return b.gestures.toggle ? 'toggle' : 'gestures';
+	}
+
+	/** The action a setup is mostly about, to carry into another mode. */
+	function mainAction(b: BindingView | null): string | null {
+		if (!b) return null;
+		if (b.kind === 'direct') return b.action;
+		return b.gestures.toggle ?? b.gestures.tap ?? null;
+	}
 
 	function save(next: BindingView | null) {
 		app.setButton(button, next, part);
 	}
 
 	function pickMode(m: Mode) {
+		if (m === mode) return;
+		const from = binding ?? kept;
 		mode = m;
-		if (m === 'normal') save(null);
+		if (m === 'normal') {
+			kept = binding;
+			save(null);
+			return;
+		}
+		if (from && modeOf(from) === m) return save(from);
+		const action = mainAction(from);
+		if (!action || action === 'none') return;
+		if (m === 'one') save({ kind: 'direct', action });
+		else if (m === 'gestures') save({ kind: 'gestures', gestures: { tap: action } });
+		// A toggle holds the action down, so a single press becomes a held key.
+		else save({ kind: 'gestures', gestures: { toggle: action.replace(/^press:/, 'key:') } });
 	}
 
 	function setGesture(key: string, action: string) {
@@ -75,6 +101,12 @@
 	{/each}
 </fieldset>
 
+{#if mode !== savedMode}
+	<p class="pending" role="status">
+		Not saved yet. Choose an action to use this. Until then it keeps doing what it did: {summarize(binding, button)}.
+	</p>
+{/if}
+
 {#if mode === 'one'}
 	<div class="edit">
 		<ActionPicker
@@ -91,7 +123,7 @@
 			label="Action to hold"
 			placeholder="Choose an action"
 			value={gestures.toggle ?? null}
-			onchange={(action) => save({ kind: 'gestures', gestures: { toggle: action } })}
+			onchange={(action) => (action === 'none' ? pickMode('normal') : save({ kind: 'gestures', gestures: { toggle: action } }))}
 		/>
 	</div>
 {:else if mode === 'gestures'}
@@ -187,6 +219,13 @@
 	.hint {
 		font-size: var(--t-sm);
 		color: var(--muted);
+	}
+
+	.pending {
+		font-size: var(--t-sm);
+		color: var(--muted);
+		border-left: 3px solid var(--line-strong);
+		padding: 0.15rem 0 0.15rem 0.7rem;
 	}
 
 	.edit {
