@@ -17,17 +17,35 @@
 		under: { x: -40, y: -30, w: 852, h: 1190 }
 	};
 
+	// Gap between a part and its tag, and between the tag and the edge of the stage.
+	const GAP = 40;
+	const MARGIN = 8;
+
 	let space = $derived(SPACE[app.view]);
-	let tag = $derived.by(() => {
+	let benchWidth = $state(0);
+	let figureWidth = $state(0);
+	let tagWidth = $state(0);
+	let hovered = $derived.by(() => {
 		const id = app.hovered as PartId | null;
 		if (!live || !id || part(id).side !== app.view) return null;
 		const at = (app.view === 'top' ? CENTERS : UNDER_CENTERS)[id];
-		if (!at) return null;
+		return at ? { id, at } : null;
+	});
+	// The tag goes beside the part, on whichever side it fits, and never past the stage.
+	let tag = $derived.by(() => {
+		if (!hovered) return null;
+		const x = ((hovered.at[0] - space.x) / space.w) * figureWidth;
+		const inset = (benchWidth - figureWidth) / 2;
+		const lo = -inset + MARGIN;
+		const hi = figureWidth + inset - MARGIN - tagWidth;
+		const right = x + GAP;
+		const left = x - GAP - tagWidth;
+		let at = right <= hi ? right : left >= lo ? left : hi - right < left - lo ? left : right;
+		at = Math.min(Math.max(at, lo), Math.max(lo, hi));
 		return {
-			id,
-			left: `${((at[0] - space.x) / space.w) * 100}%`,
-			top: `${((at[1] - space.y) / space.h) * 100}%`,
-			flip: (at[0] - space.x) / space.w < 0.45
+			id: hovered.id,
+			left: `${at}px`,
+			top: `${((hovered.at[1] - space.y) / space.h) * 100}%`
 		};
 	});
 
@@ -45,10 +63,11 @@
 </script>
 
 <div class={['stage', !live && 'still']}>
-	<div class="bench">
+	<div class="bench" bind:clientWidth={benchWidth}>
 		{#key app.view}
 			<figure
 				class="figure"
+				bind:clientWidth={figureWidth}
 				style:aspect-ratio={`${space.w} / ${space.h}`}
 				in:turn={{ delay: 220 }}
 				out:turn={{ out: true }}
@@ -59,7 +78,7 @@
 					<UnderView {live} />
 				{/if}
 				{#if tag}
-					<div class={['tag', tag.flip && 'left']} style:left={tag.left} style:top={tag.top} aria-hidden="true">
+					<div class="tag" style:left={tag.left} style:top={tag.top} bind:offsetWidth={tagWidth} aria-hidden="true">
 						<span class="tag-name">{part(tag.id).name}</span>
 						<span class="tag-does">{app.summary(tag.id)}</span>
 					</div>
@@ -124,12 +143,8 @@
 		color: var(--shell);
 		white-space: nowrap;
 		pointer-events: none;
-		transform: translate(2.5rem, -50%);
+		transform: translateY(-50%);
 		box-shadow: 0 6px 18px rgb(0 0 0 / 0.25);
-	}
-
-	.tag.left {
-		transform: translate(calc(-100% - 2.5rem), -50%);
 	}
 
 	.tag-name {

@@ -176,6 +176,8 @@ class AppState {
 
 	/** Opens a part's settings, turning the drawing over if it is on the other side. */
 	open(id: PartId | null) {
+		// The row or part that was pointed at goes away without a leave event.
+		this.hovered = null;
 		this.about = false;
 		this.selected = id;
 		if (id) this.view = part(id).side;
