@@ -274,6 +274,7 @@
 	}
 
 	.sheet {
+		position: relative;
 		overflow-y: auto;
 		padding: 1.6rem 1.75rem 2.5rem;
 		background: var(--surface);
