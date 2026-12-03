@@ -30,7 +30,7 @@
 	const times = (n: number) => `${n.toFixed(1)}×`;
 </script>
 
-<Sheet id="thumb-wheel">
+<Sheet id="thumb-wheel" onMouse>
 	<section class="group">
 		<label class="field">
 			<span>What it does</span>

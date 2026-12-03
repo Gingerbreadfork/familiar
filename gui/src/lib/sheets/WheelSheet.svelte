@@ -18,7 +18,7 @@
 	const times = (n: number) => `${n.toFixed(1)}×`;
 </script>
 
-<Sheet id="wheel">
+<Sheet id="wheel" onMouse>
 	<section class="group">
 		<Rocker
 			label="How it turns"

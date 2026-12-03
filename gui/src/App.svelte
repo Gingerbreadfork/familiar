@@ -27,10 +27,10 @@
 		</button>
 
 		{#if d}
-			<div class="device" aria-live="polite">
+			<div class="device">
 				<span class={['led', d.online && 'on']} aria-hidden="true"></span>
 				<span class="name">{d.name}</span>
-				<span class="state">{d.online ? 'Connected' : 'Asleep'}</span>
+				<span class="state" aria-live="polite">{d.online ? 'Connected' : 'Asleep'}</span>
 				{#if d.online && d.batteryPercent}
 					<button class="battery" onclick={() => app.open('power')} aria-label={`Battery ${d.batteryPercent}%`}>
 						<span class={['cell', d.batteryPercent <= 15 && 'low']} aria-hidden="true">
@@ -52,14 +52,36 @@
 
 		<aside class="sheet">
 			{#if app.problem}
-				<p class="problem" role="alert">
-					{app.problem}
-					<button onclick={() => (app.problem = null)}>Dismiss</button>
-				</p>
+				<div class="problem" role="alert">
+					<p>
+						{app.lostService ? 'Familiar lost touch with its background service.' : 'That change did not go through.'}
+						<button onclick={() => (app.problem = null)}>Dismiss</button>
+					</p>
+					<details>
+						<summary>Details</summary>
+						<p class="detail">{app.problem}</p>
+					</details>
+				</div>
 			{/if}
 			{#if app.configProblem}
-				<p class="problem" role="alert">
-					The settings file has a mistake, so changes cannot be saved until it is fixed: {app.configProblem}
+				<div class="problem" role="alert">
+					<p>
+						The settings file has a mistake, so changes cannot be saved until it is fixed.
+						<button onclick={() => app.refresh()}>Try again</button>
+					</p>
+					<details>
+						<summary>What is wrong</summary>
+						{#if app.snapshot}<p class="detail"><code>{app.snapshot.configPath}</code></p>{/if}
+						<p class="detail">{app.configProblem}</p>
+					</details>
+				</div>
+			{/if}
+			{#if app.snapshot?.conflicts.length && !app.about}
+				{@const many = app.snapshot.conflicts.length > 1}
+				<p class="problem">
+					{app.snapshot.conflicts.join(' and ')}
+					{many ? 'are' : 'is'} also running and may change your settings back. Quit {many ? 'them' : 'it'} to let
+					Familiar look after the mouse.
 				</p>
 			{/if}
 			{#if d?.applyErrors.length}
@@ -77,7 +99,7 @@
 				<AboutSheet />
 			{:else if !app.snapshot}
 				<div class="empty">
-					<h1>Familiar is not running</h1>
+					<h1>The Familiar service is not running</h1>
 					<p>The background service keeps your mouse set up. Start it and this window picks it up straight away.</p>
 					<pre><code>systemctl --user start familiard</code></pre>
 				</div>
@@ -289,6 +311,21 @@
 		border-left: 3px solid var(--danger);
 		padding: 0.2rem 0 0.2rem 0.75rem;
 		font-size: var(--t-sm);
+	}
+
+	.problem details {
+		margin-top: 0.25rem;
+	}
+
+	.problem summary {
+		cursor: pointer;
+		width: max-content;
+	}
+
+	.detail {
+		margin-top: 0.25rem;
+		overflow-wrap: anywhere;
+		user-select: text;
 	}
 
 	.problem ul {

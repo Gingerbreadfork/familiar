@@ -4,6 +4,14 @@
 	import { api } from '../api';
 	import { app } from '../state.svelte';
 
+	/** Whether the last press of "Apply the settings file again" worked. */
+	let applied = $state(false);
+
+	async function apply() {
+		applied = false;
+		applied = await app.attempt(() => api.reload());
+	}
+
 	function ago(unix: number): string {
 		if (!unix) return 'not yet';
 		const s = Math.max(0, Math.floor(Date.now() / 1000) - unix);
@@ -15,7 +23,7 @@
 
 <Sheet
 	title="Familiar"
-	where="Looks after your mouse in the background. Settings live in a plain text file on this computer, and the mouse keeps working if Familiar stops."
+	where="Looks after your mouse in the background. Settings live in a plain text file on this computer, and the mouse keeps working if the service stops."
 >
 	{#if app.snapshot}
 		<dl class="group">
@@ -40,8 +48,11 @@
 		{/if}
 
 		<div>
-			<button class="cap" onclick={() => app.attempt(() => api.reload())}>Apply the settings file again</button>
+			<button class="cap" onclick={apply}>Apply the settings file again</button>
 		</div>
+		{#if applied}
+			<p class="quiet" role="status">Applied the settings file to the mouse.</p>
+		{/if}
 	{/if}
 
 	{#if app.selfUpdates}
@@ -78,7 +89,7 @@
 				<p class={app.updateNote.bad ? 'warn' : 'quiet'} role="status">{app.updateNote.text}</p>
 			{/if}
 			<p class="small">
-				This is Familiar {app.version}. Each update is signed, and the signature is checked before it is installed.
+				Each update is signed, and the signature is checked before it is installed.
 			</p>
 		</section>
 	{/if}
@@ -91,7 +102,10 @@
 		</p>
 	</section>
 
-	<p class="small">Free software under the MIT license. Not made by or affiliated with Logitech.</p>
+	<p class="small">
+		{#if app.version}Familiar {app.version}.{/if}
+		Free software under the MIT license. Not made by or affiliated with Logitech.
+	</p>
 </Sheet>
 
 <style>

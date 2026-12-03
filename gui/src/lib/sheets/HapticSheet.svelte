@@ -21,7 +21,7 @@
 	}
 </script>
 
-<Sheet id="haptic">
+<Sheet id="haptic" onMouse>
 	<section class="group">
 		<h2 class="section-title">Pressing it</h2>
 		<BindingEditor button="haptic" part="haptic" />

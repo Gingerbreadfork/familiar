@@ -7,22 +7,29 @@
 		id?: PartId;
 		title?: string;
 		where?: string;
+		/** Some controls here are kept on the mouse, so they wait while it sleeps. */
+		onMouse?: boolean;
 		children: Snippet;
 	}
 
-	let { id, title, where, children }: Props = $props();
+	let { id, title, where, onMouse = false, children }: Props = $props();
 	let info = $derived(id ? part(id) : null);
 </script>
 
 <article class="sheet">
-	<button class="back" onclick={() => app.open(null)}>
-		<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
-		All parts
-	</button>
+	{#if app.snapshot}
+		<button class="back" onclick={() => app.open(null)}>
+			<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M10 3 5 8l5 5" /></svg>
+			All parts
+		</button>
+	{/if}
 	<header>
 		<h1>{title ?? info?.name}</h1>
 		{#if where ?? info?.where}<p class="where">{where ?? info?.where}</p>{/if}
 	</header>
+	{#if onMouse && app.device && !app.ready}
+		<p class="asleep">The mouse is asleep, so the settings it keeps itself are greyed out. Move it to wake it.</p>
+	{/if}
 	{@render children()}
 </article>
 
@@ -71,5 +78,11 @@
 
 	.where {
 		color: var(--muted);
+	}
+
+	.asleep {
+		font-size: var(--t-sm);
+		border-left: 3px solid var(--line-strong);
+		padding: 0.15rem 0 0.15rem 0.7rem;
 	}
 </style>

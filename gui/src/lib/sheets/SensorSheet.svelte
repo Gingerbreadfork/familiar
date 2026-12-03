@@ -8,7 +8,7 @@
 	const PRESETS = [400, 800, 1000, 1600, 2400, 3200, 4000];
 </script>
 
-<Sheet id="sensor" title="Pointer speed" where="How far the pointer travels for each inch the mouse moves. Higher is faster.">
+<Sheet id="sensor" onMouse title="Pointer speed" where="How far the pointer travels for each inch the mouse moves. Higher is faster.">
 	<div class="readout" aria-live="polite">
 		<span class="number">{dpi}</span>
 		<span class="unit">DPI</span>

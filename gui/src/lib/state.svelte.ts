@@ -64,6 +64,11 @@ class AppState {
 	/** The error the last refresh put in `problem`, so the next good one can clear it. */
 	#refreshProblem: string | null = null;
 
+	/** Whether `problem` came from losing touch with the service, not from a change. */
+	get lostService() {
+		return this.problem !== null && this.problem === this.#refreshProblem;
+	}
+
 	async refresh() {
 		const n = ++this.#seq;
 		const [snapshot, config] = await Promise.allSettled([api.snapshot(), api.config()]);
