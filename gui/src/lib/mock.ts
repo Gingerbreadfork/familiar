@@ -57,14 +57,29 @@ const waveforms = [
 	'happy-alert', 'angry-alert', 'completed', 'square', 'wave', 'firework', 'mad', 'knock', 'jingle', 'ringing'
 ];
 
+// Flags in the page's query string show states that are hard to reach by hand:
+// ?stopped, ?asleep, ?low, ?charging, ?conflict, ?applyerrors, ?badconfig and ?fail.
+const flags = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
+{
+	const d = snapshot.devices[0];
+	if (flags.has('asleep')) d.online = false;
+	if (flags.has('low')) d.batteryPercent = 9;
+	if (flags.has('charging')) d.batteryStatus = 'recharging';
+	if (flags.has('applyerrors')) d.applyErrors = ['dpi: the mouse did not answer'];
+	if (flags.has('conflict')) snapshot.conflicts = ['Solaar'];
+}
+
 export async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
 	await new Promise((r) => setTimeout(r, 60));
+	if (flags.has('fail') && cmd.startsWith('set_')) {
+		throw 'org.freedesktop.DBus.Error.NoReply: Did not receive a reply from the service';
+	}
 	switch (cmd) {
 		case 'snapshot':
-			// Open the page with ?stopped to see the window when the daemon is not running.
-			if (new URLSearchParams(location.search).has('stopped')) return null as T;
+			if (flags.has('stopped')) return null as T;
 			return structuredClone(snapshot) as T;
 		case 'config':
+			if (flags.has('badconfig')) throw 'TOML parse error at line 12, column 8: expected `=`';
 			return structuredClone(config) as T;
 		case 'hosts':
 			return structuredClone(hosts) as T;

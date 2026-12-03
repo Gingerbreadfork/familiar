@@ -114,6 +114,21 @@
 				onclick={() => app.open(p.id)}
 			/>
 		{/each}
+		{#each PICKS as p (p.id)}
+			{#if app.pulse.control === p.id && UNDER_CENTERS[p.id]}
+				{#key app.pulse.n}
+					{#each [0, 1, 2] as k (k)}
+						<circle
+							class="ripple"
+							style:animation-delay={`${k * 140}ms`}
+							cx={UNDER_CENTERS[p.id]![0]}
+							cy={UNDER_CENTERS[p.id]![1]}
+							r="14"
+						/>
+					{/each}
+				{/key}
+			{/if}
+		{/each}
 	{/if}
 </svg>
 

@@ -29,7 +29,7 @@
 							onblur={() => (app.hovered = null)}
 						>
 							<span class="name">{p.name}</span>
-							<span class="does">{app.summary(p.id)}</span>
+							<span class="does" title={app.summary(p.id)}>{app.summary(p.id)}</span>
 							<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3l5 5-5 5" /></svg>
 						</button>
 					</li>
@@ -108,7 +108,7 @@
 	svg {
 		grid-area: arrow;
 		color: var(--muted);
-		opacity: 0;
+		opacity: 0.35;
 		transition: opacity 0.12s;
 	}
 

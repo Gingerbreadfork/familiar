@@ -5,7 +5,7 @@
 	--surface: #e9eae7;
 	--raised: #f6f6f4;
 	--ink: #222427;
-	--muted: #63666b;
+	--muted: #5a5d62;
 	--line: rgb(34 36 39 / 0.13);
 	--line-strong: rgb(34 36 39 / 0.28);
 	--led: #23c552;
@@ -235,4 +235,27 @@ select {
 	gap: 1rem;
 	padding-top: 1.25rem;
 	border-top: 1px solid var(--line);
+}
+
+/* A ring that spreads from a part on the drawing when a change to it lands. */
+.ripple {
+	fill: none;
+	stroke: var(--ink);
+	stroke-width: 3;
+	opacity: 0;
+	transform-box: fill-box;
+	transform-origin: center;
+	animation: ripple 1.1s ease-out forwards;
+	pointer-events: none;
+}
+
+@keyframes ripple {
+	from {
+		transform: scale(1);
+		opacity: 0.9;
+	}
+	to {
+		transform: scale(7);
+		opacity: 0;
+	}
 }

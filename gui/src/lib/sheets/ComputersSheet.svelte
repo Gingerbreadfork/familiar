@@ -62,7 +62,7 @@
 				</li>
 			{/each}
 		</ol>
-		<p class="quiet">Switching sends the mouse to that computer straight away.</p>
+		<p class="quiet">Click a name to change it. Switching sends the mouse to that computer straight away.</p>
 	{/if}
 </Sheet>
 
@@ -109,18 +109,17 @@
 		order: -1;
 	}
 
+	/* Hollow when off, lit like the status light for the computer in use. */
 	.lamp {
 		width: 8px;
 		height: 8px;
 		border-radius: 50%;
-		background: var(--line-strong);
+		box-shadow: inset 0 0 0 1.5px var(--line-strong);
 	}
 
 	.here .lamp {
-		background: #fff;
-		box-shadow:
-			0 0 0 1px var(--line-strong),
-			0 0 8px rgb(255 255 255 / 0.9);
+		background: var(--led);
+		box-shadow: 0 0 6px var(--led-glow);
 	}
 
 	.here .light {
@@ -143,8 +142,12 @@
 		padding: 0;
 		min-height: 0;
 		width: 100%;
-		border-bottom: 1px dashed transparent;
+		border-bottom: 1px dashed var(--line);
 		border-radius: 0;
+	}
+
+	input:disabled {
+		border-bottom-color: transparent;
 	}
 
 	input:hover:not(:disabled),

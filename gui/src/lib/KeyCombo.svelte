@@ -138,28 +138,35 @@
 			{/if}
 		{/each}
 	</div>
-	<span class="plus" aria-hidden="true">+</span>
-	<button
-		class={['cap', 'small', 'record', recording && 'live']}
-		aria-describedby={describedby}
-		{@attach (el) => {
-			if (listen) start(el);
-		}}
-		onclick={(e) => !recording && start(e.currentTarget)}
-		{onkeydown}
-		{onkeyup}
-		onblur={stop}
-	>
-		{#if recording}
-			Press a key
-		{:else if key}
-			{describe(`key:${key}`)}
-		{:else if mods.length}
-			On its own
-		{:else}
-			Choose a key
-		{/if}
-	</button>
+	<span class="last">
+		<span class="plus" aria-hidden="true">+</span>
+		<button
+			class={['cap', 'small', 'record', recording && 'live']}
+			aria-label={recording
+				? 'Listening. Press a key.'
+				: key
+					? `Key ${describe(`key:${key}`)}. Press to record a different key.`
+					: 'Record a key'}
+			aria-describedby={describedby}
+			{@attach (el) => {
+				if (listen) start(el);
+			}}
+			onclick={(e) => !recording && start(e.currentTarget)}
+			{onkeydown}
+			{onkeyup}
+			onblur={stop}
+		>
+			{#if recording}
+				Press a key
+			{:else if key}
+				{describe(`key:${key}`)}
+			{:else if mods.length}
+				On its own
+			{:else}
+				Choose a key
+			{/if}
+		</button>
+	</span>
 	<p class="note" role="status">
 		{#if recording && unsendable}
 			That key cannot be sent. Try another.
@@ -193,6 +200,13 @@
 		color: var(--surface);
 		border-color: var(--ink);
 		box-shadow: var(--press);
+	}
+
+	/* The last key stays on the line with its plus sign. */
+	.last {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
 	}
 
 	.plus {

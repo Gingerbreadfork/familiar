@@ -419,26 +419,4 @@
 		stroke-width: 4;
 		filter: drop-shadow(0 0 10px var(--m-pick));
 	}
-
-	.ripple {
-		fill: none;
-		stroke: var(--ink);
-		stroke-width: 3;
-		opacity: 0;
-		transform-box: fill-box;
-		transform-origin: center;
-		animation: ripple 1.1s ease-out forwards;
-		pointer-events: none;
-	}
-
-	@keyframes ripple {
-		from {
-			transform: scale(1);
-			opacity: 0.9;
-		}
-		to {
-			transform: scale(7);
-			opacity: 0;
-		}
-	}
 </style>

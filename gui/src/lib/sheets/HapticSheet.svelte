@@ -12,6 +12,16 @@
 	let on = $derived(s.haptic !== undefined && s.haptic !== '0');
 	let playing = $state<string | null>(null);
 
+	/** How hard a press the mouse ships with, in its own units. */
+	const FORCE = 4630;
+
+	function pressNeeded(n: number): string {
+		if (n === FORCE) return 'As it comes';
+		const pct = Math.abs(((n - FORCE) / FORCE) * 100);
+		const shown = pct < 10 ? pct.toFixed(1) : Math.round(pct);
+		return n > FORCE ? `${shown}% firmer` : `${shown}% lighter`;
+	}
+
 	async function play(w: string) {
 		const path = app.device?.path;
 		if (!path) return;
@@ -53,10 +63,10 @@
 			min={3704}
 			max={6158}
 			step={2}
-			value={Number(s.force ?? 4630)}
+			value={Number(s.force ?? FORCE)}
 			disabled={offline}
 			ends={['Light touch', 'Firm press']}
-			format={(n) => (n === 4630 ? 'As it comes' : String(n))}
+			format={pressNeeded}
 			oncommit={(n) => app.setting('force', String(n), 'haptic')}
 		/>
 	</section>
