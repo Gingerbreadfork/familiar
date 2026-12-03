@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
+
 	interface Props {
 		label: string;
 		min: number;
@@ -9,22 +11,42 @@
 		/** Words for the two ends, shown under the scale. */
 		ends?: [string, string];
 		format?: (n: number) => string;
-		/** Called once, when the thumb is released. A result of false puts the thumb back. */
+		/** Called once the thumb settles. A result of false puts the thumb back. */
 		oncommit: (n: number) => unknown;
 	}
+
+	// Arrow keys change the value on every press, so a burst is saved once it pauses.
+	const SETTLE = 250;
 
 	let { label, min, max, step = 1, value, disabled = false, ends, format = String, oncommit }: Props = $props();
 
 	const id = $props.id();
-	// The number alone, so a refresh that leaves it unchanged does not move the thumb mid-drag.
-	let current = $derived(value);
-	let live = $derived(current);
+	let live = $state(untrack(() => value));
 	let fill = $derived(Math.min(1, Math.max(0, (live - min) / (max - min))));
 	// Detent marks, like the ratchet: one per step when there are few, otherwise about forty.
 	let marks = $derived(Math.min(40, Math.round((max - min) / step)));
+	/** Set while a change waits or is being saved, so older answers do not move the thumb. */
+	let held = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let saving = 0;
 
-	async function commit(n: number) {
-		if ((await oncommit(n)) === false) live = current;
+	$effect.pre(() => {
+		const v = value;
+		if (!held) live = v;
+	});
+
+	function commit(n: number) {
+		held = true;
+		clearTimeout(timer);
+		timer = setTimeout(async () => {
+			timer = undefined;
+			saving++;
+			const result = await oncommit(n);
+			saving--;
+			if (timer || saving) return;
+			held = false;
+			if (result === false || live === n) live = value;
+		}, SETTLE);
 	}
 </script>
 
@@ -42,6 +64,7 @@
 			{step}
 			{disabled}
 			value={live}
+			aria-valuetext={format(live)}
 			oninput={(e) => (live = Number(e.currentTarget.value))}
 			onchange={(e) => commit(Number(e.currentTarget.value))}
 		/>
