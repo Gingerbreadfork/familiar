@@ -143,11 +143,13 @@
 	</g>
 	<path class="edge" d={TOP.body} />
 
-	<!-- Seams between the main buttons and the palm. -->
-	<path class="seam soft" d="M 418 32 C 428 78 440 124 451 164" />
-	<path class="seam" d="M 547 347 C 550 367 552 388 554 404" />
-	<path class="seam" d="M 412 470 C 413 451 419 438 437 433 C 505 423 600 405 668 389" />
-	<path class="seam faint" d="M 303 36 C 296 120 296 250 300 352" />
+	<!-- Seams between the main buttons and the palm, cut off at the edge of the shell. -->
+	<g clip-path="url(#t-clip-body)">
+		<path class="seam soft" d="M 414 14 C 428 78 440 124 451 164" />
+		<path class="seam" d="M 547 347 C 550 367 552 388 554 404" />
+		<path class="seam" d="M 412 470 C 413 451 419 438 437 433 C 505 423 600 405 690 384" />
+		<path class="seam faint" d="M 303 36 C 296 120 296 250 300 352" />
+	</g>
 
 	<!-- Main wheel. -->
 	<path class="slot" d={SHAPES.slot} />
