@@ -586,24 +586,8 @@ fn binding_item(b: &Binding) -> toml_edit::Item {
         Binding::Direct(a) => toml_edit::value(action_value(a)),
         Binding::Gestures(g) => {
             let mut t = toml_edit::InlineTable::new();
-            let fields = [
-                ("toggle", &g.toggle),
-                ("tap", &g.tap),
-                ("double", &g.double),
-                ("hold", &g.hold),
-                ("up", &g.up),
-                ("down", &g.down),
-                ("left", &g.left),
-                ("right", &g.right),
-                ("up-left", &g.up_left),
-                ("up-right", &g.up_right),
-                ("down-left", &g.down_left),
-                ("down-right", &g.down_right),
-            ];
-            for (k, v) in fields {
-                if let Some(a) = v {
-                    t.insert(k, action_value(a));
-                }
+            for (k, a) in g.set() {
+                t.insert(k, action_value(a));
             }
             toml_edit::value(t)
         }

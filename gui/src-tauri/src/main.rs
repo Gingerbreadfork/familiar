@@ -156,52 +156,12 @@ enum BindingView {
     Gestures { gestures: BTreeMap<String, ActionView> },
 }
 
-const GESTURE_KEYS: &[&str] = &[
-    "toggle",
-    "tap",
-    "double",
-    "hold",
-    "up",
-    "down",
-    "left",
-    "right",
-    "up-left",
-    "up-right",
-    "down-left",
-    "down-right",
-];
-
-fn gesture_slot<'g>(g: &'g mut Gestures, key: &str) -> Option<&'g mut Option<Action>> {
-    Some(match key {
-        "toggle" => &mut g.toggle,
-        "tap" => &mut g.tap,
-        "double" => &mut g.double,
-        "hold" => &mut g.hold,
-        "up" => &mut g.up,
-        "down" => &mut g.down,
-        "left" => &mut g.left,
-        "right" => &mut g.right,
-        "up-left" => &mut g.up_left,
-        "up-right" => &mut g.up_right,
-        "down-left" => &mut g.down_left,
-        "down-right" => &mut g.down_right,
-        _ => return None,
-    })
-}
-
 impl From<&Binding> for BindingView {
     fn from(b: &Binding) -> Self {
         match b {
             Binding::Direct(a) => BindingView::Direct { action: a.into() },
             Binding::Gestures(g) => {
-                let mut copy = (**g).clone();
-                let gestures = GESTURE_KEYS
-                    .iter()
-                    .filter_map(|k| {
-                        let a = gesture_slot(&mut copy, k)?.as_ref()?;
-                        Some((k.to_string(), a.into()))
-                    })
-                    .collect();
+                let gestures = g.set().map(|(k, a)| (k.to_string(), a.into())).collect();
                 BindingView::Gestures { gestures }
             }
         }
@@ -217,7 +177,7 @@ impl TryFrom<BindingView> for Binding {
             BindingView::Gestures { gestures } => {
                 let mut g = Gestures::default();
                 for (k, a) in gestures {
-                    let slot = gesture_slot(&mut g, &k).ok_or_else(|| format!("unknown gesture {k:?}"))?;
+                    let slot = g.slot_mut(&k).ok_or_else(|| format!("unknown gesture {k:?}"))?;
                     *slot = Some(a.try_into().map_err(|e| format!("{k}: {e}"))?);
                 }
                 if let Some(why) = g.conflict() {

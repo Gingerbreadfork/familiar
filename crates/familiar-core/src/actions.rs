@@ -431,24 +431,64 @@ impl Gestures {
         self.up_left.is_some() || self.up_right.is_some() || self.down_left.is_some() || self.down_right.is_some()
     }
 
-    /// Every action that is set.
-    pub fn actions(&self) -> impl Iterator<Item = &Action> {
+    /// Gesture names as the config spells them, in the order they are written.
+    pub const NAMES: &[&str] = &[
+        "toggle",
+        "tap",
+        "double",
+        "hold",
+        "up",
+        "down",
+        "left",
+        "right",
+        "up-left",
+        "up-right",
+        "down-left",
+        "down-right",
+    ];
+
+    /// The action slot for a gesture name.
+    pub fn slot_mut(&mut self, name: &str) -> Option<&mut Option<Action>> {
+        Some(match name {
+            "toggle" => &mut self.toggle,
+            "tap" => &mut self.tap,
+            "double" => &mut self.double,
+            "hold" => &mut self.hold,
+            "up" => &mut self.up,
+            "down" => &mut self.down,
+            "left" => &mut self.left,
+            "right" => &mut self.right,
+            "up-left" => &mut self.up_left,
+            "up-right" => &mut self.up_right,
+            "down-left" => &mut self.down_left,
+            "down-right" => &mut self.down_right,
+            _ => return None,
+        })
+    }
+
+    /// Each gesture that has an action, with its name, in `NAMES` order.
+    pub fn set(&self) -> impl Iterator<Item = (&'static str, &Action)> {
         [
-            &self.toggle,
-            &self.tap,
-            &self.double,
-            &self.hold,
-            &self.up,
-            &self.down,
-            &self.left,
-            &self.right,
-            &self.up_left,
-            &self.up_right,
-            &self.down_left,
-            &self.down_right,
+            ("toggle", &self.toggle),
+            ("tap", &self.tap),
+            ("double", &self.double),
+            ("hold", &self.hold),
+            ("up", &self.up),
+            ("down", &self.down),
+            ("left", &self.left),
+            ("right", &self.right),
+            ("up-left", &self.up_left),
+            ("up-right", &self.up_right),
+            ("down-left", &self.down_left),
+            ("down-right", &self.down_right),
         ]
         .into_iter()
-        .flatten()
+        .filter_map(|(name, a)| Some((name, a.as_ref()?)))
+    }
+
+    /// Every action that is set.
+    pub fn actions(&self) -> impl Iterator<Item = &Action> {
+        self.set().map(|(_, a)| a)
     }
 }
 
@@ -559,6 +599,16 @@ mod tests {
         assert!(t.buttons["haptic"].needs_motion());
         assert!(toml::from_str::<T>("[buttons]\nback = { tapp = \"none\" }").is_err());
         assert!(toml::from_str::<T>("[buttons]\nback = \"key:nope\"").is_err());
+    }
+
+    #[test]
+    fn every_gesture_name_has_a_slot() {
+        for name in Gestures::NAMES {
+            let mut g = Gestures::default();
+            *g.slot_mut(name).unwrap() = Some(Action::None);
+            assert_eq!(g.set().map(|(n, _)| n).collect::<Vec<_>>(), vec![*name]);
+        }
+        assert!(Gestures::default().slot_mut("sideways").is_none());
     }
 
     #[test]

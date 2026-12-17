@@ -45,60 +45,6 @@ pub struct UnbindArgs {
     profile: String,
 }
 
-/// Gesture names as the config spells them, in the order they are written.
-const GESTURES: &[&str] = &[
-    "tap",
-    "double",
-    "hold",
-    "up",
-    "down",
-    "left",
-    "right",
-    "up-left",
-    "up-right",
-    "down-left",
-    "down-right",
-    "toggle",
-];
-
-fn slot_mut<'g>(g: &'g mut Gestures, name: &str) -> Option<&'g mut Option<Action>> {
-    Some(match name {
-        "tap" => &mut g.tap,
-        "double" => &mut g.double,
-        "hold" => &mut g.hold,
-        "up" => &mut g.up,
-        "down" => &mut g.down,
-        "left" => &mut g.left,
-        "right" => &mut g.right,
-        "up-left" => &mut g.up_left,
-        "up-right" => &mut g.up_right,
-        "down-left" => &mut g.down_left,
-        "down-right" => &mut g.down_right,
-        "toggle" => &mut g.toggle,
-        _ => return None,
-    })
-}
-
-/// The gestures that have an action, in `GESTURES` order.
-fn set_gestures(g: &Gestures) -> impl Iterator<Item = (&'static str, &Action)> {
-    [
-        ("tap", &g.tap),
-        ("double", &g.double),
-        ("hold", &g.hold),
-        ("up", &g.up),
-        ("down", &g.down),
-        ("left", &g.left),
-        ("right", &g.right),
-        ("up-left", &g.up_left),
-        ("up-right", &g.up_right),
-        ("down-left", &g.down_left),
-        ("down-right", &g.down_right),
-        ("toggle", &g.toggle),
-    ]
-    .into_iter()
-    .filter_map(|(name, a)| Some((name, a.as_ref()?)))
-}
-
 /// The actions given for each slot of a binding, in the order given.
 #[derive(Default)]
 struct Given {
@@ -114,8 +60,8 @@ fn parse_binding(args: &[String]) -> Result<Binding, String> {
     for arg in args {
         match arg.split_once('=') {
             Some((name, action)) if !name.contains(':') => {
-                let Some(&gesture) = GESTURES.iter().find(|g| **g == name) else {
-                    return Err(format!("unknown gesture {name:?}; gestures are {}", GESTURES.join(", ")));
+                let Some(&gesture) = Gestures::NAMES.iter().find(|g| **g == name) else {
+                    return Err(format!("unknown gesture {name:?}; gestures are {}", Gestures::NAMES.join(", ")));
                 };
                 let action = action.parse().map_err(|e| format!("{gesture}: {e}"))?;
                 match given.gestures.iter_mut().find(|(g, _)| *g == gesture) {
@@ -140,7 +86,7 @@ impl Given {
         let mut g = Gestures::default();
         for (name, actions) in self.gestures {
             let action = slot(actions).map_err(|e| format!("{name}: {e}"))?;
-            *slot_mut(&mut g, name).expect("a name from GESTURES") = Some(action);
+            *g.slot_mut(name).expect("a known gesture name") = Some(action);
         }
         if let Some(why) = g.conflict() {
             return Err(why.into());
@@ -179,8 +125,7 @@ fn render(b: &Binding) -> String {
     match b {
         Binding::Direct(a) => render_action(a),
         Binding::Gestures(g) => {
-            let pairs: Vec<String> =
-                set_gestures(g).map(|(name, a)| format!("{name} = {}", render_action(a))).collect();
+            let pairs: Vec<String> = g.set().map(|(name, a)| format!("{name} = {}", render_action(a))).collect();
             format!("{{ {} }}", pairs.join(", "))
         }
     }
@@ -196,7 +141,7 @@ fn action_json(a: &Action) -> serde_json::Value {
 fn to_json(b: &Binding) -> serde_json::Value {
     match b {
         Binding::Direct(a) => action_json(a),
-        Binding::Gestures(g) => set_gestures(g).map(|(name, a)| (name.to_string(), action_json(a))).collect(),
+        Binding::Gestures(g) => g.set().map(|(name, a)| (name.to_string(), action_json(a))).collect(),
     }
 }
 
@@ -373,17 +318,7 @@ mod tests {
 
     fn gestures(b: &Binding) -> Vec<(&'static str, String)> {
         let Binding::Gestures(g) = b else { panic!("expected gestures, got {b:?}") };
-        set_gestures(g).map(|(n, a)| (n, a.to_string())).collect()
-    }
-
-    #[test]
-    fn every_gesture_name_has_a_slot() {
-        for name in GESTURES {
-            let mut g = Gestures::default();
-            *slot_mut(&mut g, name).unwrap() = Some(Action::None);
-            assert_eq!(set_gestures(&g).map(|(n, _)| n).collect::<Vec<_>>(), vec![*name]);
-        }
-        assert!(slot_mut(&mut Gestures::default(), "sideways").is_none());
+        g.set().map(|(n, a)| (n, a.to_string())).collect()
     }
 
     #[test]
@@ -445,7 +380,7 @@ mod tests {
     #[test]
     fn a_word_before_equals_must_be_a_gesture() {
         let e = parse(&["tapp=key:a"]).unwrap_err();
-        assert!(e.starts_with("unknown gesture \"tapp\"; gestures are tap, double, hold"), "{e}");
+        assert!(e.starts_with("unknown gesture \"tapp\"; gestures are toggle, tap, double"), "{e}");
         assert!(parse(&["=key:a"]).unwrap_err().starts_with("unknown gesture \"\""));
     }
 
