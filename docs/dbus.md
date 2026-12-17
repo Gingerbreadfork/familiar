@@ -11,7 +11,12 @@
 | `ConfigPath` | property `s` | |
 | `ConfigError` | property `s` | Why the config file could not be loaded; empty when it loaded. Meanwhile the last settings that loaded stay in use, or none if it never loaded |
 | `Version` | property `s` | |
+| `Profile` | property `s` | The profile applied to every device now |
+| `Profiles` | property `as` | Every profile in the config, always including `default`, sorted |
+| `ProfilePinned` | property `b` | True while a profile is pinned by hand, so focus reports do not switch |
 | `Reload()` | method | Reread the config and apply it; returns once applied |
+| `SetProfile(name s)` | method | Pin a profile; an empty name or `auto` follows the focused window again. An unknown name fails with a message listing the profiles |
+| `ReportFocus(window a{ss})` | method | Report the focused window. Keys are `app-id`, `title` and `exe`, all optional; other keys are ignored. See [profiles.md](profiles.md) |
 
 ## `io.github.gingerbreadfork.Familiar.Device1` at `/io/github/gingerbreadfork/Familiar/devices/d<unit-id>`
 
@@ -35,7 +40,8 @@
 | `RenameHost(channel y, name s) → s` | method | Renames a channel; returns the name as the mouse stored it, cut to its maximum length |
 | `Reapply()` | method | Apply the configured settings again |
 
-All properties emit `PropertiesChanged`. Methods fail with
+All properties emit `PropertiesChanged`; `Profile`, `Profiles` and
+`ProfilePinned` only when their value changes. Methods fail with
 `org.freedesktop.DBus.Error.Failed` and a readable message.
 
 ## Examples
@@ -46,6 +52,10 @@ busctl --user get-property io.github.gingerbreadfork.Familiar /io/github/gingerb
 
 busctl --user call io.github.gingerbreadfork.Familiar /io/github/gingerbreadfork/Familiar/devices/d1A2B3C4D \
     io.github.gingerbreadfork.Familiar.Device1 PlayHaptic s completed
+
+# Report a focused window, as a desktop helper would.
+busctl --user call io.github.gingerbreadfork.Familiar /io/github/gingerbreadfork/Familiar \
+    io.github.gingerbreadfork.Familiar.Manager1 ReportFocus 'a{ss}' 2 app-id firefox title 'Mozilla Firefox'
 
 # Buzz the mouse when a long command finishes.
 make && busctl --user call io.github.gingerbreadfork.Familiar /io/github/gingerbreadfork/Familiar/devices/d1A2B3C4D \

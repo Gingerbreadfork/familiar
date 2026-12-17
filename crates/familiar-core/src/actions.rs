@@ -82,6 +82,8 @@ pub enum Action {
     /// Several actions started in the order written, made with [`Action::list`].
     /// Written in the config as an array; there is no string form.
     List(Vec<Action>),
+    /// Pins this profile, or with `auto` follows the focused window again.
+    Profile(String),
 }
 
 impl Action {
@@ -272,6 +274,8 @@ impl std::str::FromStr for Action {
                 Ok(n @ 1..=3) => Ok(Action::Host(n)),
                 _ => Err(ActionError(format!("host: expects 1, 2 or 3, got {arg:?}"))),
             },
+            "profile" if arg.trim().is_empty() => Err(ActionError("profile: needs a profile name or auto".into())),
+            "profile" => Ok(Action::Profile(arg.trim().to_string())),
             _ => Err(ActionError(format!("{s:?} is not an action"))),
         }
     }
@@ -297,6 +301,7 @@ impl fmt::Display for Action {
                 let items: Vec<String> = list.iter().map(|a| format!("{:?}", a.to_string())).collect();
                 write!(f, "[{}]", items.join(", "))
             }
+            Action::Profile(p) => write!(f, "profile:{p}"),
         }
     }
 }
@@ -574,7 +579,24 @@ mod tests {
         assert_eq!("dpi-cycle:800,1600".parse::<Action>().unwrap(), Action::DpiCycle(vec![800, 1600]));
         assert_eq!("host:2".parse::<Action>().unwrap(), Action::Host(2));
         assert_eq!("shell:echo hi:there".parse::<Action>().unwrap(), Action::Shell("echo hi:there".into()));
-        for bad in ["key:", "key:notakey", "mouse:side", "host:4", "dpi:lots", "dpi-cycle:800", "frob:1", "shell:"] {
+        let gimp: Action = "profile:gimp".parse().unwrap();
+        assert_eq!(gimp, Action::Profile("gimp".into()));
+        assert_eq!(gimp.to_string(), "profile:gimp");
+        assert_eq!("profile:auto".parse::<Action>().unwrap().to_string(), "profile:auto");
+        assert_eq!("profile: gimp ".parse::<Action>().unwrap(), gimp);
+        assert!(!gimp.is_held() && !gimp.needs_output());
+        for bad in [
+            "key:",
+            "key:notakey",
+            "mouse:side",
+            "host:4",
+            "dpi:lots",
+            "dpi-cycle:800",
+            "frob:1",
+            "shell:",
+            "profile:",
+            "profile: ",
+        ] {
             assert!(bad.parse::<Action>().is_err(), "{bad} should not parse");
         }
     }

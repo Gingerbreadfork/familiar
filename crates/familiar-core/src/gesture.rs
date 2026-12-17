@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::{Direction, Gestures};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Timing {
     /// A press held this long without moving is a hold.
     pub hold: Duration,

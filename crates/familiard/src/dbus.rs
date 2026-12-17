@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use familiar_core::profiles::Window;
 use tokio::sync::{mpsc::UnboundedSender, oneshot};
 use tracing::debug;
 use zbus::names::InterfaceName;
@@ -70,6 +71,9 @@ pub struct ManagerState {
     pub config_path: String,
     /// Why the config file could not be loaded; empty when it loaded.
     pub config_error: String,
+    pub profile: String,
+    pub profiles: Vec<String>,
+    pub profile_pinned: bool,
 }
 
 pub struct ManagerIface {
@@ -107,9 +111,40 @@ impl ManagerIface {
         env!("CARGO_PKG_VERSION").to_string()
     }
 
+    /// The profile applied to every device now.
+    #[zbus(property)]
+    fn profile(&self) -> String {
+        self.state.lock().profile.clone()
+    }
+
+    /// Every profile in the config, `default` included, sorted.
+    #[zbus(property)]
+    fn profiles(&self) -> Vec<String> {
+        self.state.lock().profiles.clone()
+    }
+
+    /// Whether the profile was chosen by hand rather than by the focused window.
+    #[zbus(property)]
+    fn profile_pinned(&self) -> bool {
+        self.state.lock().profile_pinned
+    }
+
     /// Rereads the config file and applies it to every connected device.
     async fn reload(&self) -> fdo::Result<()> {
         ask(&self.tx, |reply| Request::Reload { force: true, reply }).await
+    }
+
+    /// Pins a profile by name. An empty name or `auto` follows the focused window again.
+    async fn set_profile(&self, name: String) -> fdo::Result<()> {
+        ask(&self.tx, |reply| Request::SetProfile { name, reply }).await
+    }
+
+    /// Tells the daemon which window has focus. Known keys are `app-id`,
+    /// `title` and `exe`, all optional; others are ignored.
+    async fn report_focus(&self, mut window: HashMap<String, String>) -> fdo::Result<()> {
+        let window =
+            Window { app_id: window.remove("app-id"), title: window.remove("title"), exe: window.remove("exe") };
+        ask(&self.tx, |reply| Request::ReportFocus { window, reply }).await
     }
 }
 

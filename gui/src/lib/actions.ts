@@ -150,6 +150,8 @@ export function describe(action: ActionValue | undefined | null): string {
 			return `Cycle ${arg.split(',').join(', ')} DPI`;
 		case 'host':
 			return `Switch to computer ${arg}`;
+		case 'profile':
+			return arg === 'auto' ? 'Follow the focused window\'s profile' : `Switch to the ${arg} profile`;
 		default:
 			return action;
 	}
@@ -187,7 +189,8 @@ export const KINDS = [
 	{ id: 'shell', label: 'Run a command' }
 ] as const;
 
-export type Kind = (typeof KINDS)[number]['id'];
+/** `other` stands for an action the picker cannot edit, kept as written. */
+export type Kind = (typeof KINDS)[number]['id'] | 'other';
 
 export const MEDIA = [
 	{ id: 'volumeup', label: 'Volume up', evdev: 'KEY_VOLUMEUP' },
@@ -209,6 +212,7 @@ export function split(action: string | undefined | null): { kind: Kind; value: s
 		if (media) return { kind: 'media', value: media.id };
 		return { kind: 'key', value: arg };
 	}
+	if (!KINDS.some((k) => k.id === kind)) return { kind: 'other', value: action };
 	return { kind: kind as Kind, value: arg };
 }
 
@@ -222,6 +226,8 @@ export function join(kind: Kind, value: string): string | null {
 			return 'smartshift:toggle';
 		case 'media':
 			return v ? `key:${v}` : null;
+		case 'other':
+			return v || null;
 		default:
 			return v ? `${kind}:${v}` : null;
 	}

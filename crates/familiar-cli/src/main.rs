@@ -7,6 +7,7 @@ mod doctor;
 mod dump;
 mod events;
 mod man;
+mod profile;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -49,6 +50,23 @@ enum Command {
     Bind(bind::BindArgs),
     /// Make a button normal again by removing its binding from the config file.
     Unbind(bind::UnbindArgs),
+    /// Show which profile familiard applies, or pin one by name.
+    Profile {
+        name: Option<String>,
+        /// Follow the focused window again.
+        #[arg(long, conflicts_with = "name")]
+        auto: bool,
+    },
+    /// Tell familiard which window has focus, for scripts that follow focus changes.
+    Focus {
+        #[arg(long, allow_hyphen_values = true)]
+        app_id: Option<String>,
+        #[arg(long, allow_hyphen_values = true)]
+        title: Option<String>,
+        /// The program's path or file name.
+        #[arg(long, allow_hyphen_values = true)]
+        exe: Option<String>,
+    },
     /// Check the config file for mistakes, loading it as familiard would.
     Check {
         /// Defaults to the file familiard reads, or the usual place when it is not running.
@@ -268,6 +286,9 @@ fn cmd_status(cli: &Cli) -> Result<()> {
         if !conflicts.is_empty() {
             let verb = if conflicts.len() == 1 { "is" } else { "are" };
             println!("warning: {} {verb} running and may undo settings", conflicts.join(", "));
+        }
+        if let Some(line) = profile::status_line(&m).await {
+            println!("{line}");
         }
         for dev in d.devices().await? {
             let state = if dev.online().await? { "online" } else { "offline" };
@@ -536,6 +557,10 @@ fn main() -> Result<()> {
         Command::Reload => cmd_reload(&cli),
         Command::Bind(args) => bind::bind(args, cli.json),
         Command::Unbind(args) => bind::unbind(args),
+        Command::Profile { name, auto } => profile::run(&cli, name.as_deref(), *auto),
+        Command::Focus { app_id, title, exe } => {
+            profile::focus(&cli, app_id.as_deref(), title.as_deref(), exe.as_deref())
+        }
         Command::Check { file } => check::run(file.clone(), cli.json),
         Command::List => cmd_list(&cli),
         Command::Dump { research } => cmd_dump(&cli, *research),

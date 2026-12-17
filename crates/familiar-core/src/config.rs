@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::{Action, BUTTONS, Binding};
 use crate::gesture::{GestureTiming, Timing};
+use crate::profiles::AUTO;
 use crate::scroll::{Scroll, ThumbWheel, Wheels};
 use crate::settings::{DeviceSettings, wheel_mode_name};
 
@@ -39,7 +40,7 @@ pub struct Config {
     pub device: BTreeMap<String, DeviceSettings>,
     #[serde(default)]
     pub notifications: Notifications,
-    /// Button behaviour, by profile. Only `default` is applied so far.
+    /// Button and wheel behaviour, by profile. See docs/profiles.md.
     #[serde(default)]
     pub profile: BTreeMap<String, Profile>,
     /// The file that last defined each device section, where saves go.
@@ -68,7 +69,7 @@ pub struct Profile {
     pub timing: Option<GestureTiming>,
 }
 
-/// Which focused app a profile is meant for. Read but not applied yet.
+/// Which focused window a profile is for. See docs/profiles.md.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Match {
@@ -295,6 +296,16 @@ impl Config {
 
     fn check_profiles(&self) -> Result<(), String> {
         for (name, p) in &self.profile {
+            if name == AUTO {
+                return Err(format!(
+                    "{AUTO:?} cannot be a profile name; profile:{AUTO} means follow the focused window"
+                ));
+            }
+            if let Some(m) = &p.matches
+                && [&m.app_id, &m.exe, &m.title].iter().any(|f| f.as_deref().is_some_and(str::is_empty))
+            {
+                return Err(format!("profile {name:?}: match fields cannot be empty"));
+            }
             if let Some(b) = p.buttons.keys().find(|b| !BUTTONS.contains(&b.as_str())) {
                 return Err(format!("profile {name:?}: unknown button {b:?}; buttons are {}", BUTTONS.join(", ")));
             }
@@ -317,6 +328,10 @@ impl Config {
                 ));
             }
             self.buttons(name).map_err(|e| format!("profile {name:?}: {e}"))?;
+            if let Some(target) = profile_actions(p).find(|t| *t != AUTO && !self.has_profile(t)) {
+                let known = self.profile_names().join(", ");
+                return Err(format!("profile {name:?}: profile:{target} names no profile; profiles are {known}"));
+            }
         }
         Ok(())
     }
@@ -414,6 +429,19 @@ fn check_version(path: &Path, version: u32) -> Result<(), ConfigError> {
         return Err(shape(path, msg));
     }
     Ok(())
+}
+
+/// The profiles named by `profile:` actions in one profile's buttons and thumb wheel tap.
+fn profile_actions(p: &Profile) -> impl Iterator<Item = &str> {
+    let buttons = p.buttons.values().flat_map(|b| match b {
+        Binding::Direct(a) => vec![a],
+        Binding::Gestures(g) => g.actions().collect(),
+    });
+    let tap = p.thumb_wheel.as_ref().and_then(|t| t.tap.as_ref());
+    buttons.chain(tap).flat_map(Action::parts).filter_map(|a| match a {
+        Action::Profile(name) => Some(name.as_str()),
+        _ => None,
+    })
 }
 
 fn note_profiles(into: &mut BTreeMap<String, Vec<PathBuf>>, profiles: &BTreeMap<String, Profile>, file: &Path) {
@@ -962,6 +990,33 @@ wheel = \"none\"\n",
     }
 
     #[test]
+    fn profile_names_and_profile_actions_are_checked() {
+        let dir = std::env::temp_dir().join(format!("familiar-profile-checks-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let load = |text: &str| {
+            fs::write(&path, text).unwrap();
+            Config::load(&path)
+        };
+        let err = load("[profile.auto.buttons]\nback = \"none\"\n").unwrap_err().to_string();
+        assert!(err.contains("\"auto\" cannot be a profile name"), "{err}");
+        let err = load("[profile.a]\nmatch = { title = \"\" }\n").unwrap_err().to_string();
+        assert!(err.contains("cannot be empty"), "{err}");
+
+        let ok = "[profile.default.buttons]\nback = \"profile:gimp\"\nforward = { tap = \"profile:auto\" }\n\
+                  [profile.gimp.buttons]\nback = \"profile:default\"\n[profile.gimp.thumb-wheel]\ntap = \"profile:auto\"\n";
+        load(ok).unwrap();
+        let err = load("[profile.default.buttons]\nhaptic = { hold = \"profile:gimp\" }\n").unwrap_err().to_string();
+        assert!(err.contains("profile:gimp names no profile; profiles are default"), "{err}");
+        let err = load("[profile.default.thumb-wheel]\ntap = \"profile:gimp\"\n").unwrap_err().to_string();
+        assert!(err.contains("profile:gimp names no profile"), "{err}");
+        let err =
+            load("[profile.default.buttons]\nback = [\"haptic:knock\", \"profile:gimp\"]\n").unwrap_err().to_string();
+        assert!(err.contains("profile:gimp names no profile"), "{err}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn wheels_merge_through_inheritance() {
         let c: Config = toml::from_str(
             r#"
@@ -1392,6 +1447,21 @@ mod docs {
         c.check_profiles().unwrap();
         assert!(matches!(&c.buttons("default").unwrap()["back"], Binding::Direct(Action::List(l)) if l.len() == 2));
         assert!(matches!(c.wheels("default").unwrap().thumb.unwrap().tap, Some(Action::List(_))));
+    }
+
+    /// The example in docs/profiles.md must be a valid config that does what it says.
+    #[test]
+    fn profiles_doc_example_parses() {
+        use crate::profiles::Window;
+        let doc = include_str!("../../../docs/profiles.md");
+        let start = doc.find("```toml\n").expect("a toml block") + 8;
+        let end = start + doc[start..].find("```").expect("closed");
+        let c: Config = toml::from_str(&doc[start..end]).unwrap();
+        c.check_profiles().unwrap();
+        let firefox = Window { app_id: Some("firefox".into()), ..Default::default() };
+        assert_eq!(c.profile_for(&firefox), "firefox");
+        assert_eq!(c.buttons("firefox").unwrap().len(), 4);
+        assert_eq!(c.profile_for(&Window::default()), "default");
     }
 
     /// The timing example in docs/buttons.md must be a valid config.

@@ -92,6 +92,10 @@
 			{#if unset}
 				<option value="" disabled hidden>{placeholder ?? 'Choose an action'}</option>
 			{/if}
+			{#if kind === 'other'}
+				<!-- Set in the config file; kept as it is unless another action is chosen. -->
+				<option value="other">{describe(current)}</option>
+			{/if}
 			{#each kinds as k (k.id)}
 				<option value={k.id}>{k.label}</option>
 			{/each}

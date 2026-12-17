@@ -84,6 +84,11 @@
 					Familiar look after the mouse.
 				</p>
 			{/if}
+			{#if app.snapshot && app.snapshot.profile !== 'default' && !app.about}
+				<p class="notice">
+					The "{app.snapshot.profile}" profile is active. This window edits the default profile.
+				</p>
+			{/if}
 			{#if d?.applyErrors.length}
 				<div class="problem">
 					<p>Some settings did not reach the mouse:</p>
@@ -309,6 +314,14 @@
 	.problem {
 		color: var(--danger);
 		border-left: 3px solid var(--danger);
+		padding: 0.2rem 0 0.2rem 0.75rem;
+		font-size: var(--t-sm);
+	}
+
+	/* Worth knowing, but nothing is wrong. */
+	.notice {
+		color: var(--muted);
+		border-left: 3px solid var(--line-strong);
 		padding: 0.2rem 0 0.2rem 0.75rem;
 		font-size: var(--t-sm);
 	}

@@ -18,6 +18,9 @@ export interface Snapshot {
 	configPath: string;
 	configError: string;
 	conflicts: string[];
+	/** The profile the daemon applies now; the window edits `default` only. */
+	profile: string;
+	profilePinned: boolean;
 	devices: DeviceSnapshot[];
 }
 

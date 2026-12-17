@@ -5,6 +5,7 @@ pub mod config;
 pub mod conflicts;
 pub mod diversion;
 pub mod gesture;
+pub mod profiles;
 pub mod scroll;
 pub mod settings;
 

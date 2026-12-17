@@ -47,6 +47,17 @@ thumb-invert = false
 # [profile.default.thumb-wheel]
 # mode = "volume"
 
+# A profile for one program, used while its window has focus. Something has to
+# report the focused window; see docs/profiles.md. `profile:firefox` on a
+# button pins it by hand and `profile:auto` lets go.
+# [profile.firefox]
+# match = { app-id = "firefox" }   # also title = "..."
+# inherit = "default"              # start from the default profile's buttons
+# [profile.firefox.buttons]
+# smartshift = "key:ctrl+w"
+# [profile.firefox.thumb-wheel]
+# mode = "tabs"
+
 [notifications]
 battery-low = 15       # percent; 0 turns the warning off
 battery-full = true

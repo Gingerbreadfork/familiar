@@ -1,7 +1,8 @@
 # Buttons and gestures
 
 Buttons are set in `[profile.default.buttons]` in the config file. The daemon
-applies changes as soon as the file is saved.
+applies changes as soon as the file is saved. Other profiles, for one program
+or picked by hand, are described in [profiles.md](profiles.md).
 
 ```toml
 [profile.default.buttons]
@@ -40,6 +41,7 @@ normal behaviour.
 | `dpi-shift:400` | Uses this DPI while the button is held, for precise work |
 | `smartshift:toggle` | Switches the wheel between ratchet and free spin |
 | `host:2` | Easy-Switch to channel 2 |
+| `profile:gimp` | Pins the `gimp` profile; `profile:auto` follows the focused window again. See [profiles.md](profiles.md) |
 | `none` | Does nothing |
 
 A button bound straight to an action follows the button: `key:` shortcuts and

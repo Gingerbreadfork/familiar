@@ -6,6 +6,8 @@ const snapshot: Snapshot = {
 	configPath: '/home/you/.config/familiar/config.toml',
 	configError: '',
 	conflicts: [],
+	profile: 'default',
+	profilePinned: false,
 	devices: [
 		{
 			path: '/io/github/gingerbreadfork/Familiar/devices/d1A2B3C4D',
@@ -67,7 +69,7 @@ const waveforms = [
 ];
 
 // Flags in the page's query string show states that are hard to reach by hand:
-// ?stopped, ?asleep, ?low, ?charging, ?conflict, ?applyerrors, ?badconfig and ?fail.
+// ?stopped, ?asleep, ?low, ?charging, ?conflict, ?applyerrors, ?badconfig, ?profile and ?fail.
 const flags = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
 {
 	const d = snapshot.devices[0];
@@ -76,6 +78,10 @@ const flags = new URLSearchParams(typeof location === 'undefined' ? '' : locatio
 	if (flags.has('charging')) d.batteryStatus = 'recharging';
 	if (flags.has('applyerrors')) d.applyErrors = ['dpi: the mouse did not answer'];
 	if (flags.has('conflict')) snapshot.conflicts = ['Solaar'];
+	if (flags.has('profile')) {
+		snapshot.profile = 'gimp';
+		config.buttons.forward = { kind: 'direct', action: 'profile:gimp' };
+	}
 }
 
 export async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {

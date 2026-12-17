@@ -8,16 +8,18 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use familiar_core::config::{self, Config, Identity};
 use familiar_core::dbus::{DEVICE_IFACE, MANAGER_IFACE, MANAGER_PATH, device_path};
+use familiar_core::profiles::Window;
 use familiar_core::settings::DeviceSettings;
 use hidpp::features::{battery, haptic};
 use hidpp_hidraw::HidrawInfo;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 use zbus::{Connection, OwnedObjectPath, Variant};
 
 use crate::dbus::{DeviceIface, DeviceState, ManagerState, Published, emit_changed};
 use crate::desktop;
+use crate::profile::Selection;
 use crate::worker::{self, Command, Update};
 
 type Reply<T> = oneshot::Sender<Result<T, String>>;
@@ -57,6 +59,15 @@ pub enum Request {
     /// `force` reapplies even when the file has not changed.
     Reload {
         force: bool,
+        reply: Reply<()>,
+    },
+    /// Pins a profile; an empty name or `auto` follows the focused window again.
+    SetProfile {
+        name: String,
+        reply: Reply<()>,
+    },
+    ReportFocus {
+        window: Window,
         reply: Reply<()>,
     },
 }
@@ -101,6 +112,7 @@ pub struct Manager {
     loaded: bool,
     reload_pending: bool,
     input: Option<std::sync::mpsc::Sender<crate::input::InputMsg>>,
+    selection: Selection,
 }
 
 fn device_key(identity: &Identity, endpoint: &Path, index: u8) -> String {
@@ -173,6 +185,12 @@ impl Manager {
         published: Published<ManagerState>,
         input: Option<std::sync::mpsc::Sender<crate::input::InputMsg>>,
     ) -> Self {
+        let selection = Selection::default();
+        {
+            let mut s = published.lock();
+            s.profile = selection.active().to_string();
+            s.profiles = config.profile_names();
+        }
         Manager {
             conn,
             tx,
@@ -184,6 +202,7 @@ impl Manager {
             loaded: false,
             reload_pending: false,
             input,
+            selection,
         }
     }
 
@@ -207,7 +226,8 @@ impl Manager {
         }
         let path = info.path.clone();
         let updates = self.worker_updates();
-        match worker::spawn(info, self.config.clone(), updates, self.input.clone()) {
+        let profile = self.selection.active().to_string();
+        match worker::spawn(info, self.config.clone(), profile, updates, self.input.clone()) {
             Ok(h) => {
                 self.workers.insert(path, h);
             }
@@ -303,6 +323,11 @@ impl Manager {
             Update::Settings { endpoint, index, settings, errors } => {
                 if let Some(k) = self.key_for(&endpoint, index) {
                     self.publish_settings(&k, &settings, errors, false).await;
+                }
+            }
+            Update::ButtonErrors { endpoint, index, errors } => {
+                if let Some(k) = self.key_for(&endpoint, index) {
+                    self.publish_errors(&k, errors).await;
                 }
             }
             Update::Gone { endpoint } => self.remove_endpoint(&endpoint).await,
@@ -424,6 +449,55 @@ impl Manager {
         emit_changed(&self.conn, &r.path, DEVICE_IFACE, changes).await;
     }
 
+    async fn publish_errors(&self, key: &str, errors: Vec<String>) {
+        let Some(r) = self.devices.get(key) else { return };
+        {
+            let mut s = r.state.lock();
+            if s.errors == errors {
+                return;
+            }
+            s.errors = errors.clone();
+        }
+        emit_changed(&self.conn, &r.path, DEVICE_IFACE, vec![("ApplyErrors", variant(errors))]).await;
+    }
+
+    /// Publishes the active profile, whether it is pinned and every profile
+    /// name, emitting only what changed.
+    async fn publish_profile(&self) {
+        let active = self.selection.active().to_string();
+        let pinned = self.selection.pinned();
+        let names = self.config.profile_names();
+        let mut changes = Vec::new();
+        {
+            let mut s = self.published.lock();
+            if s.profile != active {
+                s.profile = active.clone();
+                changes.push(("Profile", variant(active)));
+            }
+            if s.profile_pinned != pinned {
+                s.profile_pinned = pinned;
+                changes.push(("ProfilePinned", variant(pinned)));
+            }
+            if s.profiles != names {
+                s.profiles = names.clone();
+                changes.push(("Profiles", variant(names)));
+            }
+        }
+        emit_changed(&self.conn, MANAGER_PATH, MANAGER_IFACE, changes).await;
+    }
+
+    /// Hands a newly chosen profile to every worker, then publishes it.
+    async fn profile_chosen(&mut self, changed: bool) {
+        if changed {
+            let profile = self.selection.active().to_string();
+            info!(%profile, pinned = self.selection.pinned(), "profile switched");
+            for h in self.workers.values() {
+                h.send(Command::Profile { profile: profile.clone(), done: None });
+            }
+        }
+        self.publish_profile().await;
+    }
+
     async fn publish_reconnect(&self, key: &str, latency: Duration) {
         let Some(r) = self.devices.get(key) else { return };
         let ms = latency.as_millis().min(u32::MAX as u128) as u32;
@@ -516,12 +590,17 @@ impl Manager {
         }
         info!("config reloaded");
         self.config = Arc::new(config);
+        if self.selection.reload(&self.config) {
+            info!(profile = self.selection.active(), pinned = self.selection.pinned(), "profile switched");
+        }
+        let profile = self.selection.active().to_string();
         let mut waits = Vec::new();
         for h in self.workers.values() {
             let (done, rx) = oneshot::channel();
-            h.send(Command::Configure { config: self.config.clone(), done: Some(done) });
+            h.send(Command::Configure { config: self.config.clone(), profile: profile.clone(), done: Some(done) });
             waits.push(rx);
         }
+        self.publish_profile().await;
         Ok(waits)
     }
 
@@ -598,6 +677,25 @@ impl Manager {
                         }
                     }
                 });
+            }
+            Request::SetProfile { name, reply } => {
+                let r = match self.selection.pin(&self.config, &name) {
+                    Ok(changed) => {
+                        self.profile_chosen(changed).await;
+                        Ok(())
+                    }
+                    Err(e) => Err(e),
+                };
+                // A button's profile action has nobody waiting for the answer.
+                if let Err(Err(e)) = reply.send(r) {
+                    warn!("profile:{name} not applied: {e}");
+                }
+            }
+            Request::ReportFocus { window, reply } => {
+                debug!(?window, "focus reported");
+                let changed = self.selection.report(&self.config, window);
+                self.profile_chosen(changed).await;
+                let _ = reply.send(Ok(()));
             }
             Request::PlayHaptic { key, waveform, reply } => {
                 let Some(w) = haptic::Waveform::from_name(&waveform) else {

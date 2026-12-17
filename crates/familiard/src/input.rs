@@ -173,11 +173,14 @@ impl Handle {
     }
 }
 
-pub fn spawn(output: Box<dyn Output>) -> io::Result<Handle> {
+/// Called with the name in a `profile:` action, `auto` included.
+pub type OnProfile = Box<dyn Fn(String) + Send>;
+
+pub fn spawn(output: Box<dyn Output>, on_profile: OnProfile) -> io::Result<Handle> {
     let (tx, rx) = mpsc::channel();
     let thread = thread::Builder::new()
         .name("input".into())
-        .spawn(move || Engine { output, devices: HashMap::new(), locked: false }.run(rx))?;
+        .spawn(move || Engine { output, on_profile, devices: HashMap::new(), locked: false }.run(rx))?;
     Ok(Handle { tx, thread: Some(thread) })
 }
 
@@ -201,6 +204,7 @@ struct DeviceInput {
     pressed: HashSet<u16>,
     wheels: Wheels,
     counts: WheelCounts,
+    timing: Timing,
     /// Hi-res units not yet sent as whole low-res notches.
     main_rest: i32,
     thumb_rest: i32,
@@ -215,6 +219,7 @@ const THUMB_TAP: Duration = Duration::from_millis(250);
 
 struct Engine {
     output: Box<dyn Output>,
+    on_profile: OnProfile,
     devices: HashMap<(PathBuf, u8), DeviceInput>,
     locked: bool,
 }
@@ -270,16 +275,35 @@ impl Engine {
             },
             InputMsg::Bindings { endpoint, index, bindings, wheels, counts, timing, worker } => {
                 let key = (endpoint, index);
-                self.release_all(&key);
+                // A control whose binding stays the same keeps what it holds and
+                // any gesture in progress, so a profile switch does not cut it short.
+                let kept = |d: &DeviceInput, cid: u16, binding: &Binding| {
+                    d.controls
+                        .get(&cid)
+                        .is_some_and(|c| c.binding == *binding && (c.recognizer.is_none() || d.timing == timing))
+                };
+                let dropped: Vec<u16> = self.devices.get(&key).map_or_else(Vec::new, |d| {
+                    let stays = |cid: &u16| bindings.get(cid).is_some_and(|b| kept(d, *cid, b));
+                    d.controls.keys().copied().filter(|cid| !stays(cid)).collect()
+                });
+                for cid in dropped {
+                    self.stop(&key, cid);
+                }
+                let mut old = self.devices.remove(&key);
                 let controls = bindings
                     .into_iter()
                     .map(|(cid, binding)| {
-                        let recognizer = match &binding {
-                            Binding::Gestures(g) => Some(Recognizer::new(g, timing)),
-                            Binding::Direct(_) => None,
-                        };
-                        let name = reprog::control_name(cid).unwrap_or("control");
-                        (cid, Control { name, binding, recognizer, held: Vec::new() })
+                        let same =
+                            old.as_mut().filter(|d| kept(d, cid, &binding)).and_then(|d| d.controls.remove(&cid));
+                        let control = same.unwrap_or_else(|| {
+                            let recognizer = match &binding {
+                                Binding::Gestures(g) => Some(Recognizer::new(g, timing)),
+                                Binding::Direct(_) => None,
+                            };
+                            let name = reprog::control_name(cid).unwrap_or("control");
+                            Control { name, binding, recognizer, held: Vec::new() }
+                        });
+                        (cid, control)
                     })
                     .collect();
                 self.devices.insert(
@@ -287,9 +311,11 @@ impl Engine {
                     DeviceInput {
                         worker,
                         controls,
-                        pressed: HashSet::new(),
+                        // A button still down from before is not a new press.
+                        pressed: old.map(|d| d.pressed).unwrap_or_default(),
                         wheels,
                         counts,
+                        timing,
                         main_rest: 0,
                         thumb_rest: 0,
                         thumb_carry: 0.0,
@@ -510,6 +536,7 @@ impl Engine {
                     self.thumb_tap(key, a, worker.clone());
                 }
             }
+            Action::Profile(name) => (self.on_profile)(name.clone()),
             // The config refuses dpi-shift here, since a tap is never held.
             Action::DpiShift(_) | Action::None => {}
         }
@@ -650,6 +677,7 @@ impl Engine {
             Action::Dpi(dpi) => d.worker.device(key.1, DeviceAction::Dpi(*dpi)),
             Action::SmartShiftToggle => d.worker.device(key.1, DeviceAction::SmartShiftToggle),
             Action::Host(n) => d.worker.device(key.1, DeviceAction::Host(*n)),
+            Action::Profile(name) => (self.on_profile)(name.clone()),
         }
     }
 

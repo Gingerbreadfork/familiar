@@ -62,7 +62,9 @@ An action can be a keyboard shortcut, a media key, a mouse button, a shell
 command, a pointer speed, a switch to another computer or a haptic pattern.
 A button set to another mouse button is remapped inside the mouse, so the
 click comes straight from the mouse. Nothing is sent while the screen is
-locked. See [docs/buttons.md](docs/buttons.md).
+locked. See [docs/buttons.md](docs/buttons.md), and
+[docs/profiles.md](docs/profiles.md) for bindings that change with the
+program in front of you.
 
 ### Scrolling
 
@@ -115,7 +117,10 @@ Measured on an MX Master 4 over Bolt:
 
 ## What it cannot do yet
 
-- Per-app profiles. There is one profile, used everywhere.
+- Following the focused window on GNOME and KDE Plasma. Per-app profiles
+  switch by themselves on Hyprland and Sway with a short script; elsewhere
+  you pick one by hand or with a button. The window edits the default
+  profile only.
 - The Actions Ring.
 - Bluetooth is untested; development has been over a Logi Bolt receiver.
 - Windows. The protocol library is portable, the rest is Linux only so far.
@@ -231,6 +236,9 @@ familiar bind                     # what each button does
 familiar bind back key:alt+left   # saved to the config and applied
 familiar bind haptic tap=key:super up=key:volumeup
 familiar unbind back              # make a button normal again
+familiar profile                  # the active profile and every match rule
+familiar profile gimp             # pin a profile; --auto follows the focused window
+familiar focus --app-id firefox   # report the focused window, for scripts
 familiar undivert                 # put every control back to normal
 familiar doctor                   # check the installation and say how to fix it
 familiar diagnostics              # one file for bug reports, sent nowhere

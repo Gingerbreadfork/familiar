@@ -3,6 +3,7 @@ mod desktop;
 mod hotplug;
 mod input;
 mod manager;
+mod profile;
 mod session;
 mod systemd;
 mod worker;
@@ -18,7 +19,7 @@ use tracing::{error, info};
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
 
 use crate::dbus::{ManagerIface, ManagerState, Published};
-use crate::manager::{Event, Manager};
+use crate::manager::{Event, Manager, Request};
 
 fn parse_args() -> Result<PathBuf> {
     let mut args = std::env::args().skip(1);
@@ -75,7 +76,12 @@ async fn main() -> Result<()> {
     info!("serving {BUS_NAME}, config {}", config_path.display());
     systemd::notify("READY=1");
 
-    let input = input::spawn(Box::new(input::Uinput::default())).context("starting the input thread")?;
+    let profile_tx = tx.clone();
+    let on_profile: input::OnProfile = Box::new(move |name| {
+        let (reply, _) = tokio::sync::oneshot::channel();
+        let _ = profile_tx.send(Event::Request(Request::SetProfile { name, reply }));
+    });
+    let input = input::spawn(Box::new(input::Uinput::default()), on_profile).context("starting the input thread")?;
     let lock_tx = input.sender();
     tokio::spawn(async move {
         if let Err(e) = session::watch_lock(lock_tx).await {

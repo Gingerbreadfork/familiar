@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 use familiar_core::actions::Binding;
 use familiar_core::config::{Config, Identity};
 use familiar_core::diversion::{self, Handling, Plan};
+use familiar_core::gesture::Timing;
+use familiar_core::scroll::Wheels;
 use familiar_core::settings::{self, DeviceSettings};
 use hidpp::features::{battery, dpi, haptic, hires_wheel, hosts, info, reprog, smartshift, thumb_wheel};
 use hidpp::{DAEMON_SWIDS, DIRECT, Device, Error, Exchange, Incoming, Link, Packet, Transport, receiver};
@@ -34,9 +36,17 @@ pub type Reply<T> = oneshot::Sender<Result<T, String>>;
 pub type HostList = (u8, Vec<(u8, bool, String)>);
 
 pub enum Command {
-    /// New config. `done` is answered once every online device has it.
+    /// New config and the profile to apply from it. `done` is answered once
+    /// every online device has it.
     Configure {
         config: Arc<Config>,
+        profile: String,
+        done: Option<Reply<()>>,
+    },
+    /// Another profile of the current config. Only buttons, wheels and gesture
+    /// timing are applied, and only where they differ from what is in place.
+    Profile {
+        profile: String,
         done: Option<Reply<()>>,
     },
     Set {
@@ -136,6 +146,12 @@ pub enum Update {
         settings: DeviceSettings,
         errors: Vec<String>,
     },
+    /// What could not be applied after a profile switch.
+    ButtonErrors {
+        endpoint: PathBuf,
+        index: u8,
+        errors: Vec<String>,
+    },
     Gone {
         endpoint: PathBuf,
     },
@@ -176,6 +192,8 @@ struct Slot {
     controls: Vec<reprog::Control>,
     /// How each bound control is handled now.
     plan: Plan,
+    /// The profile values `plan` and the input engine were last given.
+    applied: Option<Resolved>,
     /// Bindings and wheel modes the device could not take.
     button_errors: Vec<String>,
     counts: WheelCounts,
@@ -196,6 +214,7 @@ struct Worker {
     link: Arc<Link>,
     receiver: bool,
     config: Arc<Config>,
+    profile: String,
     slots: HashMap<u8, Slot>,
     /// Last time we tried to identify an unknown index, to avoid retry storms.
     tried: HashMap<u8, Instant>,
@@ -208,12 +227,13 @@ struct Worker {
 pub fn spawn(
     info: HidrawInfo,
     config: Arc<Config>,
+    profile: String,
     updates: UnboundedSender<Update>,
     input: Option<mpsc::Sender<InputMsg>>,
 ) -> std::io::Result<Handle> {
     let transport = Hidraw::open(&info)?;
     let receiver = info.bus == BUS_USB && receiver::is_receiver(info.product);
-    spawn_with(Box::new(transport), info.path, receiver, config, updates, input)
+    spawn_with(Box::new(transport), info.path, receiver, config, profile, updates, input)
 }
 
 /// Starts a worker on any transport. `receiver` says whether devices sit at
@@ -223,6 +243,7 @@ pub fn spawn_with(
     endpoint: PathBuf,
     receiver: bool,
     config: Arc<Config>,
+    profile: String,
     updates: UnboundedSender<Update>,
     input: Option<mpsc::Sender<InputMsg>>,
 ) -> std::io::Result<Handle> {
@@ -249,6 +270,7 @@ pub fn spawn_with(
             link: Arc::new(link),
             receiver,
             config,
+            profile,
             slots: HashMap::new(),
             tried: HashMap::new(),
             updates,
@@ -313,24 +335,43 @@ fn check_output(input: &mpsc::Sender<InputMsg>) -> Option<String> {
     }
 }
 
+/// A profile's buttons, wheels and gesture timing, with what it inherits merged in.
+#[derive(Clone, Debug, PartialEq)]
+struct Resolved {
+    bindings: BTreeMap<String, Binding>,
+    wheels: Wheels,
+    timing: Timing,
+}
+
+impl Resolved {
+    fn of(config: &Config, profile: &str) -> Self {
+        Resolved {
+            bindings: config.buttons(profile).unwrap_or_default(),
+            wheels: config.wheels(profile).unwrap_or_default(),
+            timing: config.timing(profile).unwrap_or_default(),
+        }
+    }
+}
+
 /// Diverts or remaps the bound buttons and tells the input engine what each
 /// diverted one does. Returns what could not be done.
 fn apply_buttons(
     slot: &mut Slot,
-    config: &Config,
+    want: &Resolved,
     endpoint: &std::path::Path,
     index: u8,
     input: Option<&mpsc::Sender<InputMsg>>,
     tx: &mpsc::Sender<Msg>,
 ) -> Vec<String> {
-    let bindings = config.buttons("default").unwrap_or_default();
-    let mut wheels = config.wheels("default").unwrap_or_default();
-    let timing = config.timing("default").unwrap_or_default();
+    slot.applied = Some(want.clone());
+    let bindings = &want.bindings;
+    let mut wheels = want.wheels.clone();
+    let timing = want.timing;
     let idle = slot.plan.controls.is_empty() && slot.wheel_before.is_none() && !slot.thumb_diverted;
     if bindings.is_empty() && !wheels.scroll.smooth() && wheels.thumb.is_none() && idle {
         return Vec::new();
     }
-    let mut plan = diversion::plan(&bindings, &slot.controls);
+    let mut plan = diversion::plan(bindings, &slot.controls);
     let mut errors = plan.errors.clone();
 
     // A control or wheel taken over with nothing able to send its input would go dead.
@@ -341,6 +382,8 @@ fn apply_buttons(
     let wants_output =
         wheels.scroll.smooth() || wheels.thumb.is_some() || plan.controls.iter().any(|(&cid, h)| injects(cid, h));
     if wants_output && let Some(why) = input.and_then(check_output) {
+        // Not what was asked for, so the next switch tries again.
+        slot.applied = None;
         plan.controls.retain(|&cid, h| {
             let skip = injects(cid, h);
             if skip {
@@ -434,7 +477,24 @@ impl Worker {
             self.connect(index, None, None);
         }
 
-        while let Ok(msg) = rx.recv() {
+        let mut next = None;
+        while let Some(mut msg) = next.take().or_else(|| rx.recv().ok()) {
+            // Only the last of several profile switches waiting in a row matters.
+            while let Msg::Command(Command::Profile { done, .. }) = &mut msg {
+                match rx.try_recv() {
+                    Ok(later @ Msg::Command(Command::Profile { .. })) => {
+                        if let Some(done) = done.take() {
+                            let _ = done.send(Ok(()));
+                        }
+                        msg = later;
+                    }
+                    Ok(other) => {
+                        next = Some(other);
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
             match msg {
                 Msg::Command(Command::Shutdown) => {
                     for (index, slot) in self.slots.iter_mut().filter(|(_, s)| s.online && !s.ignored) {
@@ -489,6 +549,7 @@ impl Worker {
         }
 
         let config = self.config.clone();
+        let want = Resolved::of(&config, &self.profile);
         let slot = match self.slots.entry(index) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => match identify(&mut dev) {
@@ -520,6 +581,7 @@ impl Worker {
                         features,
                         controls,
                         plan: Plan::default(),
+                        applied: None,
                         button_errors: Vec::new(),
                         counts,
                         wheel_before: None,
@@ -546,7 +608,7 @@ impl Worker {
             undivert(index, &mut slot.device);
         }
         // Buttons first: they are what the user notices after a wake.
-        let button_errors = apply_buttons(slot, &config, &self.endpoint, index, self.input.as_ref(), &self.tx);
+        let button_errors = apply_buttons(slot, &want, &self.endpoint, index, self.input.as_ref(), &self.tx);
         slot.button_errors = button_errors;
         let mut errors = slot.button_errors.clone();
         let want = config.settings_for(&slot.identity);
@@ -735,15 +797,17 @@ impl Worker {
 
     fn command(&mut self, cmd: Command) {
         match cmd {
-            Command::Configure { config, done } => {
+            Command::Configure { config, profile, done } => {
                 self.config = config;
+                self.profile = profile;
+                let want = Resolved::of(&self.config, &self.profile);
                 let online: Vec<u8> =
                     self.slots.iter().filter(|(_, s)| s.online && !s.ignored).map(|(i, _)| *i).collect();
                 for index in online {
                     let config = self.config.clone();
                     let (endpoint, input, tx) = (self.endpoint.clone(), self.input.clone(), self.tx.clone());
                     if let Some(slot) = self.slots.get_mut(&index) {
-                        let errors = apply_buttons(slot, &config, &endpoint, index, input.as_ref(), &tx);
+                        let errors = apply_buttons(slot, &want, &endpoint, index, input.as_ref(), &tx);
                         for e in &errors {
                             warn!(index, "setting not applied: {e}");
                         }
@@ -751,6 +815,25 @@ impl Worker {
                     }
                     let want = config.settings_for(&self.slots[&index].identity);
                     let _ = self.apply_and_report(index, &want);
+                }
+                if let Some(done) = done {
+                    let _ = done.send(Ok(()));
+                }
+            }
+            Command::Profile { profile, done } => {
+                self.profile = profile;
+                let want = Resolved::of(&self.config, &self.profile);
+                for (&index, slot) in self.slots.iter_mut().filter(|(_, s)| s.online && !s.ignored) {
+                    // This is already in place.
+                    if slot.applied.as_ref() == Some(&want) {
+                        continue;
+                    }
+                    let errors = apply_buttons(slot, &want, &self.endpoint, index, self.input.as_ref(), &self.tx);
+                    for e in &errors {
+                        warn!(index, "setting not applied: {e}");
+                    }
+                    slot.button_errors = errors.clone();
+                    let _ = self.updates.send(Update::ButtonErrors { endpoint: self.endpoint.clone(), index, errors });
                 }
                 if let Some(done) = done {
                     let _ = done.send(Ok(()));
@@ -844,7 +927,8 @@ mod tests {
     async fn reapplies_settings_after_reconnect() {
         let (sim, transport) = Sim::receiver(2);
         let (utx, mut urx) = unbounded_channel();
-        let h = spawn_with(Box::new(transport), "/dev/sim".into(), true, config(1600), utx, None).unwrap();
+        let h = spawn_with(Box::new(transport), "/dev/sim".into(), true, config(1600), "default".into(), utx, None)
+            .unwrap();
 
         match next(&mut urx).await {
             Update::Online { index, identity, settings, errors, latency, .. } => {
@@ -886,7 +970,7 @@ mod tests {
         }
 
         let (done, done_rx) = oneshot::channel();
-        h.send(Command::Configure { config: config(800), done: Some(done) });
+        h.send(Command::Configure { config: config(800), profile: "default".into(), done: Some(done) });
         done_rx.await.unwrap().unwrap();
         assert_eq!(sim.state().dpi, 800);
         assert!(matches!(next(&mut urx).await, Update::Settings { .. }));
@@ -898,8 +982,16 @@ mod tests {
     async fn commands_fail_cleanly_when_offline() {
         let (sim, transport) = Sim::receiver(3);
         let (utx, mut urx) = unbounded_channel();
-        let h =
-            spawn_with(Box::new(transport), "/dev/sim".into(), true, Arc::new(Config::default()), utx, None).unwrap();
+        let h = spawn_with(
+            Box::new(transport),
+            "/dev/sim".into(),
+            true,
+            Arc::new(Config::default()),
+            "default".into(),
+            utx,
+            None,
+        )
+        .unwrap();
         assert!(matches!(next(&mut urx).await, Update::Online { index: 3, .. }));
         assert!(matches!(next(&mut urx).await, Update::Battery { .. }));
         assert!(matches!(next(&mut urx).await, Update::Settings { .. }));
@@ -916,7 +1008,8 @@ mod tests {
     async fn ignored_devices_are_left_alone() {
         let (sim, transport) = Sim::receiver(2);
         let (utx, mut urx) = unbounded_channel();
-        let h = spawn_with(Box::new(transport), "/dev/sim".into(), true, config(1600), utx, None).unwrap();
+        let h = spawn_with(Box::new(transport), "/dev/sim".into(), true, config(1600), "default".into(), utx, None)
+            .unwrap();
         assert!(matches!(next(&mut urx).await, Update::Online { .. }));
         assert!(matches!(next(&mut urx).await, Update::Battery { .. }));
         assert!(matches!(next(&mut urx).await, Update::Settings { .. }));
@@ -933,7 +1026,8 @@ mod tests {
     async fn ignored_devices_are_taken_up_when_resumed() {
         let (sim, transport) = Sim::receiver(2);
         let (utx, mut urx) = unbounded_channel();
-        let h = spawn_with(Box::new(transport), "/dev/sim".into(), true, config(1600), utx, None).unwrap();
+        let h = spawn_with(Box::new(transport), "/dev/sim".into(), true, config(1600), "default".into(), utx, None)
+            .unwrap();
         assert!(matches!(next(&mut urx).await, Update::Online { .. }));
         assert!(matches!(next(&mut urx).await, Update::Battery { .. }));
         assert!(matches!(next(&mut urx).await, Update::Settings { .. }));
@@ -956,7 +1050,8 @@ mod tests {
             Arc::new(toml::from_str("[profile.default.buttons]\ngesture = \"key:f24\"\n").unwrap());
         let (_sim, transport) = Sim::receiver(2);
         let (utx, mut urx) = unbounded_channel();
-        let h = spawn_with(Box::new(transport), "/dev/sim".into(), true, config.clone(), utx, None).unwrap();
+        let h = spawn_with(Box::new(transport), "/dev/sim".into(), true, config.clone(), "default".into(), utx, None)
+            .unwrap();
         let about_gesture = |errors: &[String]| errors.iter().any(|e| e.starts_with("gesture:"));
         match next(&mut urx).await {
             Update::Online { errors, .. } => assert!(about_gesture(&errors), "{errors:?}"),
@@ -974,7 +1069,7 @@ mod tests {
         }
 
         let (done, done_rx) = oneshot::channel();
-        h.send(Command::Configure { config, done: Some(done) });
+        h.send(Command::Configure { config, profile: "default".into(), done: Some(done) });
         done_rx.await.unwrap().unwrap();
         match next(&mut urx).await {
             Update::Settings { errors, .. } => assert!(about_gesture(&errors), "{errors:?}"),
@@ -1041,9 +1136,16 @@ mod tests {
         let (sim, transport) = Sim::receiver(2);
         let cable = Cable::default();
         let (utx, mut urx) = unbounded_channel();
-        let h =
-            spawn_with(Box::new(Cabled(transport, cable.clone())), "/dev/sim".into(), true, config(1600), utx, None)
-                .unwrap();
+        let h = spawn_with(
+            Box::new(Cabled(transport, cable.clone())),
+            "/dev/sim".into(),
+            true,
+            config(1600),
+            "default".into(),
+            utx,
+            None,
+        )
+        .unwrap();
         let set = |dpi: u16| {
             let (reply, rx) = oneshot::channel();
             h.send(Command::Set { index: 2, settings: DeviceSettings { dpi: Some(dpi), ..Default::default() }, reply });
@@ -1085,6 +1187,8 @@ mod tests {
             worker: Handle,
             input: input::Handle,
             keys: Recorder,
+            /// Names from `profile:` actions, in the order they ran.
+            profiles: Arc<std::sync::Mutex<Vec<String>>>,
             updates: UnboundedReceiver<Update>,
             cable: Cable,
         }
@@ -1098,17 +1202,27 @@ mod tests {
             let (sim, transport) = Sim::receiver(2);
             let cable = Cable::default();
             let transport = Cabled(transport, cable.clone());
-            let input = input::spawn(Box::new(keys.clone())).unwrap();
+            let profiles: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+            let seen = profiles.clone();
+            let input =
+                input::spawn(Box::new(keys.clone()), Box::new(move |name| seen.lock().unwrap().push(name))).unwrap();
             let (utx, mut updates) = unbounded_channel();
-            let worker =
-                spawn_with(Box::new(transport), "/dev/sim".into(), true, Arc::new(config), utx, Some(input.sender()))
-                    .unwrap();
+            let worker = spawn_with(
+                Box::new(transport),
+                "/dev/sim".into(),
+                true,
+                Arc::new(config),
+                "default".into(),
+                utx,
+                Some(input.sender()),
+            )
+            .unwrap();
             loop {
                 if let Update::Settings { .. } = next(&mut updates).await {
                     break;
                 }
             }
-            Rig { sim, worker, input, keys, updates, cable }
+            Rig { sim, worker, input, keys, profiles, updates, cable }
         }
 
         impl Rig {
@@ -1128,9 +1242,32 @@ mod tests {
             async fn configure(&mut self, config_text: &str) {
                 let config: Config = toml::from_str(config_text).unwrap();
                 let (done, wait) = oneshot::channel();
-                self.worker.send(Command::Configure { config: Arc::new(config), done: Some(done) });
+                self.worker.send(Command::Configure {
+                    config: Arc::new(config),
+                    profile: "default".into(),
+                    done: Some(done),
+                });
                 wait.await.unwrap().unwrap();
                 while !matches!(next(&mut self.updates).await, Update::Settings { .. }) {}
+            }
+
+            /// Switches to another profile and waits until it is in place.
+            async fn profile(&self, name: &str) {
+                let (done, wait) = oneshot::channel();
+                self.worker.send(Command::Profile { profile: name.into(), done: Some(done) });
+                wait.await.unwrap().unwrap();
+            }
+
+            /// Waits until `profile:` actions have run `n` times.
+            async fn profiles(&self, n: usize) -> Vec<String> {
+                for _ in 0..200 {
+                    let got = self.profiles.lock().unwrap().clone();
+                    if got.len() >= n {
+                        return got;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                self.profiles.lock().unwrap().clone()
             }
 
             /// The errors the worker reports for the mouse right now.
@@ -1167,6 +1304,142 @@ mod tests {
 
         fn k(name: &str) -> u16 {
             key_code(name).unwrap()
+        }
+
+        const PROFILES: &str = "[profile.default.buttons]\nback = \"key:f24\"\n\
+                                [profile.gimp.buttons]\nback = \"key:f23\"\n\
+                                [profile.same]\ninherit = \"default\"\n";
+
+        #[tokio::test]
+        async fn switching_profile_changes_what_a_button_does() {
+            let r = rig(PROFILES).await;
+            let click = async |n: usize| {
+                r.sim.press(0x0053);
+                r.sim.release(0x0053);
+                r.keys(n).await[n - 2..].to_vec()
+            };
+            assert_eq!(click(2).await, [(k("KEY_F24"), true), (k("KEY_F24"), false)]);
+            r.profile("gimp").await;
+            assert_eq!(click(4).await, [(k("KEY_F23"), true), (k("KEY_F23"), false)]);
+            r.profile("default").await;
+            assert_eq!(click(6).await, [(k("KEY_F24"), true), (k("KEY_F24"), false)]);
+            r.stop().await;
+        }
+
+        #[tokio::test]
+        async fn switching_to_an_identical_profile_keeps_held_keys() {
+            let r = rig(PROFILES).await;
+            r.sim.press(0x0053);
+            assert_eq!(r.keys(1).await, [(k("KEY_F24"), true)]);
+            r.profile("same").await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(r.keys.0.lock().unwrap().len(), 1, "still held");
+            r.sim.release(0x0053);
+            assert_eq!(&r.keys(2).await[1..], &[(k("KEY_F24"), false)]);
+
+            r.sim.press(0x0053);
+            assert_eq!(r.keys(3).await.len(), 3);
+            r.profile("gimp").await;
+            assert_eq!(&r.keys(4).await[3..], &[(k("KEY_F24"), false)], "a real switch lets go first");
+            r.stop().await;
+        }
+
+        #[tokio::test]
+        async fn a_switch_keeps_what_unchanged_buttons_hold() {
+            let text = "[profile.default.buttons]\nback = \"key:shift\"\nforward = \"key:f23\"\n\
+                        [profile.other]\ninherit = \"default\"\n[profile.other.buttons]\nforward = \"key:f24\"\n";
+            let r = rig(text).await;
+            r.sim.press(0x0053);
+            assert_eq!(r.keys(1).await, [(k("KEY_LEFTSHIFT"), true)]);
+            r.profile("other").await;
+            r.sim.press(0x0056);
+            assert_eq!(&r.keys(2).await[1..], &[(k("KEY_F24"), true)], "back stays held and is not pressed again");
+            r.sim.release(0x0056);
+            r.sim.release(0x0053);
+            assert_eq!(&r.keys(4).await[2..], &[(k("KEY_F24"), false), (k("KEY_LEFTSHIFT"), false)]);
+            r.stop().await;
+        }
+
+        #[tokio::test]
+        async fn a_button_held_through_a_switch_does_not_fire_its_new_binding() {
+            let text = "[profile.default.buttons]\nback = \"key:shift\"\nforward = \"key:f23\"\n\
+                        [profile.swap.buttons]\nback = \"key:f22\"\nforward = \"key:f24\"\n";
+            let r = rig(text).await;
+            r.sim.press(0x0053);
+            assert_eq!(r.keys(1).await, [(k("KEY_LEFTSHIFT"), true)]);
+            r.profile("swap").await;
+            assert_eq!(&r.keys(2).await[1..], &[(k("KEY_LEFTSHIFT"), false)], "its binding changed, so it lets go");
+            r.sim.press(0x0056);
+            assert_eq!(&r.keys(3).await[2..], &[(k("KEY_F24"), true)]);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(r.keys.0.lock().unwrap().len(), 3, "back, still down from before, is not a new press");
+            r.sim.release(0x0056);
+            r.sim.release(0x0053);
+            r.sim.press(0x0053);
+            assert_eq!(&r.keys(5).await[3..], &[(k("KEY_F24"), false), (k("KEY_F22"), true)]);
+            r.stop().await;
+        }
+
+        #[tokio::test]
+        async fn profile_switches_waiting_in_a_row_apply_the_last_one() {
+            let r = rig(PROFILES).await;
+            let (first, first_rx) = oneshot::channel();
+            let (last, last_rx) = oneshot::channel();
+            r.worker.send(Command::Profile { profile: "gimp".into(), done: Some(first) });
+            r.worker.send(Command::Profile { profile: "default".into(), done: Some(last) });
+            first_rx.await.unwrap().unwrap();
+            last_rx.await.unwrap().unwrap();
+            r.sim.press(0x0053);
+            assert_eq!(r.keys(1).await, [(k("KEY_F24"), true)]);
+            r.stop().await;
+        }
+
+        #[tokio::test]
+        async fn profile_switches_report_binding_errors() {
+            let text = "[profile.default.buttons]\nback = \"key:f24\"\n[profile.gimp.buttons]\ngesture = \"key:f24\"\n";
+            let mut r = rig(text).await;
+            r.profile("gimp").await;
+            loop {
+                if let Update::ButtonErrors { errors, .. } = next(&mut r.updates).await {
+                    assert!(errors.iter().any(|e| e.starts_with("gesture:")), "{errors:?}");
+                    break;
+                }
+            }
+            assert!(!r.sim.diverted(0x0053), "back is given back");
+            r.profile("default").await;
+            loop {
+                if let Update::ButtonErrors { errors, .. } = next(&mut r.updates).await {
+                    assert!(errors.is_empty(), "{errors:?}");
+                    break;
+                }
+            }
+            r.stop().await;
+        }
+
+        #[tokio::test]
+        async fn profile_actions_reach_the_daemon_unless_locked() {
+            let r = rig("[profile.default.buttons]\nback = \"profile:gimp\"\nforward = { tap = \"profile:auto\" }\n\
+                         [profile.default.thumb-wheel]\ntap = \"profile:default\"\n[profile.gimp]\n")
+            .await;
+            r.sim.press(0x0053);
+            r.sim.release(0x0053);
+            assert_eq!(r.profiles(1).await, ["gimp"]);
+            r.sim.press(0x0056);
+            r.sim.release(0x0056);
+            assert_eq!(r.profiles(2).await, ["gimp", "auto"]);
+            r.sim.thumb_wheel(0, 0, true);
+            r.sim.thumb_wheel(0, 0, false);
+            assert_eq!(r.profiles(3).await, ["gimp", "auto", "default"]);
+
+            r.input.sender().send(InputMsg::Locked(true)).unwrap();
+            r.sim.press(0x0053);
+            r.sim.release(0x0053);
+            r.sim.thumb_wheel(0, 0, true);
+            r.sim.thumb_wheel(0, 0, false);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(r.profiles.lock().unwrap().len(), 3);
+            assert!(r.keys.0.lock().unwrap().is_empty(), "nothing was injected");
+            r.stop().await;
         }
 
         #[tokio::test]
@@ -1308,7 +1581,7 @@ mod tests {
             let r = rig("[profile.default.buttons]\nback = \"mouse:middle\"\n").await;
             let config: Config = toml::from_str("[profile.default.buttons]\nback = \"key:f24\"\n").unwrap();
             let (done, wait) = oneshot::channel();
-            r.worker.send(Command::Configure { config: Arc::new(config), done: Some(done) });
+            r.worker.send(Command::Configure { config: Arc::new(config), profile: "default".into(), done: Some(done) });
             wait.await.unwrap().unwrap();
             assert_eq!(r.sim.state().reporting.get(&0x0053), Some(&(reprog::reporting::DIVERTED, 0)));
             r.stop().await;
@@ -1481,7 +1754,11 @@ mod tests {
             assert_eq!(r.sim.state().wheel_mode & 0x03, 0x03);
 
             let (done, rx) = oneshot::channel();
-            r.worker.send(Command::Configure { config: Arc::new(Config::default()), done: Some(done) });
+            r.worker.send(Command::Configure {
+                config: Arc::new(Config::default()),
+                profile: "default".into(),
+                done: Some(done),
+            });
             rx.await.unwrap().unwrap();
             assert_eq!(r.sim.state().wheel_mode & 0x03, 0, "back to plain low-res reporting");
             r.stop().await;
@@ -1495,7 +1772,11 @@ mod tests {
             let before = r.sim.state().wheel_writes.len();
 
             let (done, rx) = oneshot::channel();
-            r.worker.send(Command::Configure { config: Arc::new(toml::from_str(text).unwrap()), done: Some(done) });
+            r.worker.send(Command::Configure {
+                config: Arc::new(toml::from_str(text).unwrap()),
+                profile: "default".into(),
+                done: Some(done),
+            });
             rx.await.unwrap().unwrap();
             let writes = r.sim.state().wheel_writes[before..].to_vec();
             assert!(writes.iter().all(|m| m & 0x04 != 0), "direction was dropped on the way: {writes:02x?}");

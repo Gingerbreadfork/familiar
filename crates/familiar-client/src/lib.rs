@@ -22,7 +22,15 @@ pub trait Manager {
     fn config_error(&self) -> zbus::Result<String>;
     #[zbus(property)]
     fn version(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn profile(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn profiles(&self) -> zbus::Result<Vec<String>>;
+    #[zbus(property)]
+    fn profile_pinned(&self) -> zbus::Result<bool>;
     fn reload(&self) -> zbus::Result<()>;
+    fn set_profile(&self, name: &str) -> zbus::Result<()>;
+    fn report_focus(&self, window: HashMap<&str, &str>) -> zbus::Result<()>;
 }
 
 #[zbus::proxy(
@@ -175,6 +183,10 @@ pub struct Snapshot {
     /// Why the daemon could not load the config file; empty when it loaded.
     pub config_error: String,
     pub conflicts: Vec<String>,
+    /// The profile the daemon applies now.
+    pub profile: String,
+    /// Whether that profile was chosen by hand.
+    pub profile_pinned: bool,
     pub devices: Vec<DeviceSnapshot>,
 }
 
@@ -204,6 +216,9 @@ impl Daemon {
             // A daemon older than this property has none to give.
             config_error: m.config_error().await.unwrap_or_default(),
             conflicts: m.conflicts().await?,
+            // A daemon without profiles applies only the default one.
+            profile: m.profile().await.unwrap_or_else(|_| "default".into()),
+            profile_pinned: m.profile_pinned().await.unwrap_or_default(),
             devices,
         })
     }
