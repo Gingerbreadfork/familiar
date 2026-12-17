@@ -273,10 +273,12 @@ mouse behind a receiver, and the daemon's tests run against it.
 Pushing a tag like `v0.2.0` runs the release workflow, which runs the tests,
 builds the packages on Ubuntu 22.04 and attaches them to a GitHub release with
 their checksums. The tag has to match the version in `Cargo.toml`,
-`gui/src-tauri/Cargo.toml`, `gui/src-tauri/tauri.conf.json` and
-`gui/package.json`; `scripts/check-version.sh` tells you whether all four
-agree. Starting the workflow by hand builds the packages and keeps them with
-the run, without releasing anything.
+`gui/src-tauri/Cargo.toml`, `gui/src-tauri/tauri.conf.json`,
+`gui/package.json` and a `<release>` entry in
+`packaging/io.github.gingerbreadfork.Familiar.metainfo.xml`, which software
+centres show as the release notes; `scripts/check-version.sh` tells you
+whether they all agree. Starting the workflow by hand builds the packages and
+keeps them with the run, without releasing anything.
 
 The workflow signs the packages for the updater when the repository has a
 `TAURI_SIGNING_PRIVATE_KEY` secret, and then publishes `latest.json`, the feed

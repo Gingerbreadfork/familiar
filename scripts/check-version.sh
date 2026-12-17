@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fails unless the workspace, the app crate, tauri.conf.json and package.json
-# carry the same version. Pass a version, or a tag like v0.2.0, to require
-# that one.
+# carry the same version, and the AppStream metainfo has a release entry for
+# it. Pass a version, or a tag like v0.2.0, to require that one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -19,5 +19,10 @@ for entry in "Cargo.toml:$workspace" "gui/src-tauri/Cargo.toml:$app" "gui/src-ta
     status=1
   fi
 done
-[ "$status" = 0 ] && echo "All four files are at $want"
+metainfo=packaging/io.github.gingerbreadfork.Familiar.metainfo.xml
+if ! grep -qF "<release version=\"$want\"" "$metainfo"; then
+  echo "$metainfo has no <release> for $want" >&2
+  status=1
+fi
+[ "$status" = 0 ] && echo "All four files are at $want, and the metainfo lists it"
 exit "$status"

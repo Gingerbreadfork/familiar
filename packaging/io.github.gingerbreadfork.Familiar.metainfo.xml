@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.gingerbreadfork.Familiar</id>
+  <name>Familiar</name>
+  <summary>Set up the MX Master 4 on Linux</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.gingerbreadfork">
+    <name>The Familiar contributors</name>
+  </developer>
+
+  <description>
+    <p>
+      Familiar is open-source software for the Logitech MX Master 4 on Linux.
+      Remap the buttons, add gestures, tune the wheel and the haptic panel,
+      with no account, no cloud and no telemetry. Not affiliated with Logitech.
+    </p>
+    <p>
+      A small daemon talks to the mouse over HID++, and a settings window and
+      a command line tool tell it what you want. Settings live in one plain
+      text file on your computer, and the mouse keeps working if the daemon
+      stops.
+    </p>
+    <ul>
+      <li>Give six buttons something else to do, or a set of gestures</li>
+      <li>Ratchet or free spin, notch strength and smooth hi-res scrolling</li>
+      <li>Thumb wheel scrolling, volume, zoom or tab switching</li>
+      <li>Haptic strength, press firmness and the built-in patterns</li>
+      <li>Pointer speed and the three Easy-Switch computers</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">Familiar.desktop</launchable>
+
+  <url type="homepage">https://github.com/Gingerbreadfork/familiar</url>
+  <url type="bugtracker">https://github.com/Gingerbreadfork/familiar/issues</url>
+  <url type="vcs-browser">https://github.com/Gingerbreadfork/familiar</url>
+
+  <categories>
+    <category>Settings</category>
+    <category>HardwareSettings</category>
+  </categories>
+
+  <provides>
+    <binary>familiar</binary>
+    <binary>familiard</binary>
+    <binary>familiar-gui</binary>
+  </provides>
+
+  <content_rating type="oars-1.1"/>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>A drawing of the mouse beside a list of what each part does</caption>
+      <image>https://raw.githubusercontent.com/Gingerbreadfork/familiar/main/docs/screenshots/overview-light.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The same window in the dark style</caption>
+      <image>https://raw.githubusercontent.com/Gingerbreadfork/familiar/main/docs/screenshots/overview-dark.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Gestures on the haptic panel</caption>
+      <image>https://raw.githubusercontent.com/Gingerbreadfork/familiar/main/docs/screenshots/gestures.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Scroll wheel settings and smooth scrolling</caption>
+      <image>https://raw.githubusercontent.com/Gingerbreadfork/familiar/main/docs/screenshots/scrolling.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Haptic strength, press firmness and the built-in patterns</caption>
+      <image>https://raw.githubusercontent.com/Gingerbreadfork/familiar/main/docs/screenshots/haptics.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The three Easy-Switch computers</caption>
+      <image>https://raw.githubusercontent.com/Gingerbreadfork/familiar/main/docs/screenshots/computers.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Pointer speed</caption>
+      <image>https://raw.githubusercontent.com/Gingerbreadfork/familiar/main/docs/screenshots/pointer.png</image>
+    </screenshot>
+  </screenshots>
+
+  <releases>
+    <release version="0.3.0" date="2026-12-03">
+      <description>
+        <p>A cleaner drawing and a clearer window.</p>
+      </description>
+    </release>
+    <release version="0.2.0" date="2026-11-26">
+      <description>
+        <p>Fixes across the daemon, config file and window.</p>
+      </description>
+    </release>
+    <release version="0.1.2" date="2026-11-18">
+      <description>
+        <p>Updates that install themselves.</p>
+      </description>
+    </release>
+    <release version="0.1.1" date="2026-11-18">
+      <description>
+        <p>Packages for Debian, Ubuntu and Fedora.</p>
+      </description>
+    </release>
+  </releases>
+</component>
