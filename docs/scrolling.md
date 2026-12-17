@@ -40,7 +40,9 @@ Setting any `thumb-wheel` option takes over the thumb wheel:
 
 `tap` runs an action when you touch the thumb wheel briefly without turning it.
 It takes any action from [buttons](buttons.md) except `dpi-shift`, which needs a
-button that is held down.
+button that is held down. A [list of actions](buttons.md#several-actions-at-once)
+such as `tap = ["key:playpause", "haptic:damp-collision"]` runs them one after
+another.
 
 ## Direction
 

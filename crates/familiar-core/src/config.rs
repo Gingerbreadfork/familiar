@@ -310,7 +310,8 @@ impl Config {
                     return Err(format!("profile {name:?}, button {button:?}: {why}"));
                 }
             }
-            if let Some(Action::DpiShift(_)) = p.thumb_wheel.as_ref().and_then(|t| t.tap.as_ref()) {
+            let tap = p.thumb_wheel.as_ref().and_then(|t| t.tap.as_ref()).map_or(&[][..], Action::parts);
+            if tap.iter().any(|a| matches!(a, Action::DpiShift(_))) {
                 return Err(format!(
                     "profile {name:?}, thumb wheel tap: dpi-shift needs a button that is held; use dpi or dpi-cycle"
                 ));
@@ -572,9 +573,17 @@ fn profile_table<'d>(
         .ok_or_else(|| format!("`profile.{name}.{section}` must be a table"))
 }
 
+/// An action as a string, or a list as an array of strings.
+fn action_value(a: &Action) -> toml_edit::Value {
+    match a {
+        Action::List(list) => list.iter().map(Action::to_string).collect::<toml_edit::Array>().into(),
+        a => a.to_string().into(),
+    }
+}
+
 fn binding_item(b: &Binding) -> toml_edit::Item {
     match b {
-        Binding::Direct(a) => toml_edit::value(a.to_string()),
+        Binding::Direct(a) => toml_edit::value(action_value(a)),
         Binding::Gestures(g) => {
             let mut t = toml_edit::InlineTable::new();
             let fields = [
@@ -593,7 +602,7 @@ fn binding_item(b: &Binding) -> toml_edit::Item {
             ];
             for (k, v) in fields {
                 if let Some(a) = v {
-                    t.insert(k, a.to_string().into());
+                    t.insert(k, action_value(a));
                 }
             }
             toml_edit::value(t)
@@ -778,7 +787,7 @@ pub fn persist_thumb_wheel(path: &Path, profile: &str, thumb: Option<&ThumbWheel
                 let fields = vec![
                     ("mode", mode.map(toml_edit::value)),
                     ("speed", thumb.speed.map(rounded)),
-                    ("tap", thumb.tap.as_ref().map(|a| toml_edit::value(a.to_string()))),
+                    ("tap", thumb.tap.as_ref().map(|a| toml_edit::value(action_value(a)))),
                 ];
                 set_fields(doc, profile, "thumb-wheel", here, fields)
             }),
@@ -1029,6 +1038,50 @@ wheel = \"none\"\n",
         assert!(matches!(err, ConfigError::Shape { .. }) && err.to_string().contains("dpi-shift"), "{err}");
         fs::write(&path, "[profile.default.thumb-wheel]\ntap = \"dpi-cycle:800,1600\"\n").unwrap();
         assert!(Config::load(&path).is_ok());
+        fs::write(&path, "[profile.default.thumb-wheel]\ntap = [\"haptic:knock\", \"dpi-shift:400\"]\n").unwrap();
+        let err = Config::load(&path).unwrap_err();
+        assert!(matches!(err, ConfigError::Shape { .. }) && err.to_string().contains("dpi-shift"), "{err}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn lists_of_actions_are_written_as_arrays() {
+        let dir = std::env::temp_dir().join(format!("familiar-lists-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        fs::write(
+            &path,
+            "[profile.default.buttons]\nhaptic = { tap = \"key:super\", hold = [\"key:super+tab\", \"haptic:knock\"] }\n\
+             [profile.default.thumb-wheel]\nmode = \"volume\"\ntap = [\"key:playpause\", \"haptic:damp-collision\"]\n",
+        )
+        .unwrap();
+        let c = Config::load(&path).unwrap();
+        let Binding::Gestures(mut g) = c.buttons("default").unwrap()["haptic"].clone() else { panic!("gestures") };
+        let hold = g.hold.clone();
+        assert_eq!(hold.as_ref().unwrap().parts().len(), 2);
+
+        // Changing another gesture writes the list back as it was.
+        g.up = Some("key:volumeup".parse().unwrap());
+        persist_button(&path, "default", "haptic", Some(&Binding::Gestures(g))).unwrap();
+        let back = Binding::Direct(
+            Action::list(vec!["key:alt+left".parse().unwrap(), "haptic:sharp-collision".parse().unwrap()]).unwrap(),
+        );
+        persist_button(&path, "default", "back", Some(&back)).unwrap();
+        let mut thumb = c.wheels("default").unwrap().thumb.unwrap();
+        let tap = thumb.tap.clone();
+        thumb.mode = Some(crate::scroll::ThumbMode::Zoom);
+        persist_thumb_wheel(&path, "default", Some(&thumb)).unwrap();
+
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("back = [\"key:KEY_LEFTALT+KEY_LEFT\", \"haptic:sharp-collision\"]"), "{text}");
+        assert!(text.contains("hold = [\"key:KEY_LEFTMETA+KEY_TAB\", \"haptic:knock\"]"), "{text}");
+        let c = Config::load(&path).unwrap();
+        let b = c.buttons("default").unwrap();
+        assert_eq!(b["back"], back);
+        let Binding::Gestures(g) = &b["haptic"] else { panic!("gestures") };
+        assert_eq!((&g.hold, g.up.is_some()), (&hold, true));
+        let t = c.wheels("default").unwrap().thumb.unwrap();
+        assert_eq!((t.mode(), &t.tap), (crate::scroll::ThumbMode::Zoom, &tap));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1342,6 +1395,19 @@ mod docs {
         let c: Config = toml::from_str(&doc[start..end]).unwrap();
         c.check_profiles().unwrap();
         assert_eq!(c.buttons("default").unwrap().len(), 5);
+    }
+
+    /// The list example in docs/buttons.md must be a valid config.
+    #[test]
+    fn list_doc_example_parses() {
+        let doc = include_str!("../../../docs/buttons.md");
+        let start = doc.find("## Several actions at once").expect("a list section");
+        let start = start + doc[start..].find("```toml\n").expect("a toml block") + 8;
+        let end = start + doc[start..].find("```").expect("closed");
+        let c: Config = toml::from_str(&doc[start..end]).unwrap();
+        c.check_profiles().unwrap();
+        assert!(matches!(&c.buttons("default").unwrap()["back"], Binding::Direct(Action::List(l)) if l.len() == 2));
+        assert!(matches!(c.wheels("default").unwrap().thumb.unwrap().tap, Some(Action::List(_))));
     }
 
     /// The timing example in docs/buttons.md must be a valid config.

@@ -1537,5 +1537,75 @@ mod tests {
             assert_eq!(r.sim.state().dpi, DEFAULT_DPI);
             r.stop().await;
         }
+
+        impl Rig {
+            /// Waits until the mouse has played `n` waveforms.
+            async fn haptics(&self, n: usize) -> Vec<u8> {
+                for _ in 0..200 {
+                    let got = self.sim.state().haptics.clone();
+                    if got.len() >= n {
+                        return got;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                self.sim.state().haptics.clone()
+            }
+        }
+
+        const KNOCK: u8 = 0x0C;
+
+        #[tokio::test]
+        async fn a_list_holds_its_keys_and_plays_its_haptic() {
+            let r = rig("[profile.default.buttons]\nback = [\"key:shift\", \"mouse:left\", \"haptic:knock\"]\n").await;
+            assert!(r.sim.diverted(0x0053), "a list with a mouse button is not remapped");
+            r.sim.press(0x0053);
+            assert_eq!(r.keys(2).await, vec![(k("KEY_LEFTSHIFT"), true), (k("BTN_LEFT"), true)]);
+            assert_eq!(r.haptics(1).await, vec![KNOCK]);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(r.keys.0.lock().unwrap().len(), 2, "held until the button is let go");
+            r.sim.release(0x0053);
+            assert_eq!(&r.keys(4).await[2..], &[(k("BTN_LEFT"), false), (k("KEY_LEFTSHIFT"), false)]);
+            assert_eq!(r.sim.state().haptics.len(), 1, "letting go plays nothing");
+            r.stop().await;
+        }
+
+        #[tokio::test]
+        async fn a_hold_list_lasts_until_release() {
+            let r = rig("[profile.default.buttons]\n\
+                         haptic = { tap = \"key:f24\", hold = [\"key:super+tab\", \"haptic:knock\"] }\n\
+                         [profile.default.timing]\nhold-ms = 150\n")
+            .await;
+            r.sim.press(0x01A0);
+            let down = vec![(k("KEY_LEFTMETA"), true), (k("KEY_TAB"), true), (k("KEY_TAB"), false)];
+            assert_eq!(r.keys(3).await, down);
+            assert_eq!(r.haptics(1).await, vec![KNOCK]);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(r.keys.0.lock().unwrap().len(), 3, "Super stays down");
+            r.sim.release(0x01A0);
+            assert_eq!(&r.keys(4).await[3..], &[(k("KEY_LEFTMETA"), false)]);
+            r.stop().await;
+        }
+
+        #[tokio::test]
+        async fn a_tap_list_runs_each_action_in_turn() {
+            let r =
+                rig("[profile.default.buttons]\nback = { tap = [\"key:f24\", \"key:f24\", \"haptic:knock\"] }\n").await;
+            r.sim.press(0x0053);
+            r.sim.release(0x0053);
+            let f24 = k("KEY_F24");
+            assert_eq!(r.keys(4).await, vec![(f24, true), (f24, false), (f24, true), (f24, false)]);
+            assert_eq!(r.haptics(1).await, vec![KNOCK]);
+            r.stop().await;
+        }
+
+        #[tokio::test]
+        async fn a_thumb_wheel_tap_list_runs_each_action() {
+            let r = rig("[profile.default.thumb-wheel]\ntap = [\"key:playpause\", \"haptic:damp-collision\"]\n").await;
+            r.sim.thumb_wheel(0, 0, true);
+            r.sim.thumb_wheel(0, 0, false);
+            assert_eq!(r.keys(2).await, vec![(k("KEY_PLAYPAUSE"), true), (k("KEY_PLAYPAUSE"), false)]);
+            assert_eq!(r.haptics(1).await, vec![0x03]);
+            r.stop().await;
+        }
     }
 }

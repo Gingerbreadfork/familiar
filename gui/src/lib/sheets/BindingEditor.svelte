@@ -3,7 +3,7 @@
 	import Switch from '../ui/Switch.svelte';
 	import { DIAGONALS, GESTURES, NORMALLY, summarize, type ButtonId } from '../actions';
 	import { app } from '../state.svelte';
-	import type { BindingView } from '../types';
+	import type { ActionValue, BindingView } from '../types';
 
 	interface Props {
 		button: ButtonId;
@@ -18,7 +18,7 @@
 	// Compared as text, so a refresh that changes nothing keeps choices not yet saved.
 	let saved = $derived(JSON.stringify(app.config?.buttons[button] ?? null));
 	let binding = $derived(JSON.parse(saved) as BindingView | null);
-	let gestures = $derived<Record<string, string>>(binding?.kind === 'gestures' ? binding.gestures : {});
+	let gestures = $derived<Record<string, ActionValue>>(binding?.kind === 'gestures' ? binding.gestures : {});
 	let savedMode = $derived(modeOf(binding));
 	// A mode picked but not saved yet, while it still needs an action.
 	let mode = $derived(savedMode);
@@ -34,7 +34,7 @@
 	}
 
 	/** The action a setup is mostly about, to carry into another mode. */
-	function mainAction(b: BindingView | null): string | null {
+	function mainAction(b: BindingView | null): ActionValue | null {
 		if (!b) return null;
 		if (b.kind === 'direct') return b.action;
 		return b.gestures.toggle ?? b.gestures.tap ?? null;
@@ -59,7 +59,12 @@
 		if (m === 'one') save({ kind: 'direct', action });
 		else if (m === 'gestures') save({ kind: 'gestures', gestures: { tap: action } });
 		// A toggle holds the action down, so a single press becomes a held key.
-		else save({ kind: 'gestures', gestures: { toggle: action.replace(/^press:/, 'key:') } });
+		else save({ kind: 'gestures', gestures: { toggle: held(action) } });
+	}
+
+	function held(action: ActionValue): ActionValue {
+		const one = (a: string) => a.replace(/^press:/, 'key:');
+		return Array.isArray(action) ? action.map(one) : one(action);
 	}
 
 	function setGesture(key: string, action: string) {

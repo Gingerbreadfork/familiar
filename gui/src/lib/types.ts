@@ -21,14 +21,17 @@ export interface Snapshot {
 	devices: DeviceSnapshot[];
 }
 
+/** An action string, or a list of them written in the settings file. */
+export type ActionValue = string | string[];
+
 export type BindingView =
-	| { kind: 'direct'; action: string }
-	| { kind: 'gestures'; gestures: Record<string, string> };
+	| { kind: 'direct'; action: ActionValue }
+	| { kind: 'gestures'; gestures: Record<string, ActionValue> };
 
 export interface ThumbView {
 	mode: string;
 	speed: number;
-	tap: string | null;
+	tap: ActionValue | null;
 }
 
 export interface ConfigView {

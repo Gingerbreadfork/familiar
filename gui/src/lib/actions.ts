@@ -1,6 +1,6 @@
 // Turning action strings like `key:KEY_LEFTALT+KEY_LEFT` into words, and back.
 
-import type { BindingView } from './types';
+import type { ActionValue, BindingView } from './types';
 
 /** Buttons that can be given actions, by their config names. */
 export type ButtonId = 'middle' | 'smartshift' | 'gesture' | 'forward' | 'back' | 'haptic';
@@ -125,8 +125,9 @@ const MOUSE_WORDS: Record<string, string> = {
 	forward: 'Forward'
 };
 
-/** A short, plain description of an action string. */
-export function describe(action: string | undefined | null): string {
+/** A short, plain description of an action string, or of a list one after another. */
+export function describe(action: ActionValue | undefined | null): string {
+	if (Array.isArray(action)) return action.map(describe).join(', then ');
 	if (!action || action === 'none') return 'Nothing';
 	if (action === 'smartshift:toggle') return 'Switch the wheel between ratchet and free spin';
 	const [kind, arg = ''] = action.split(/:(.*)/s);

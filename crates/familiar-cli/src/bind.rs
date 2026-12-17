@@ -18,7 +18,8 @@ Examples:
   familiar unbind back
 
 Giving gestures replaces the button's whole binding, so name every gesture it
-should have. Quote an action that contains spaces.";
+should have. Quote an action that contains spaces. Several actions, or a
+gesture given more than once, run one after another.";
 
 #[derive(clap::Args)]
 #[command(after_help = EXAMPLES)]
@@ -26,7 +27,7 @@ pub struct BindArgs {
     /// The button to show or change.
     #[arg(value_parser = PossibleValuesParser::new(BUTTONS))]
     button: Option<String>,
-    /// One action such as key:alt+left, or gesture=action pairs such as
+    /// Actions such as key:alt+left, or gesture=action pairs such as
     /// tap=key:super. Gestures replace everything the button had.
     #[arg(value_name = "ACTION")]
     actions: Vec<String>,
@@ -98,8 +99,7 @@ fn set_gestures(g: &Gestures) -> impl Iterator<Item = (&'static str, &Action)> {
     .filter_map(|(name, a)| Some((name, a.as_ref()?)))
 }
 
-/// The actions given for each slot of a binding, before each is checked to
-/// hold exactly one.
+/// The actions given for each slot of a binding, in the order given.
 #[derive(Default)]
 struct Given {
     direct: Vec<Action>,
@@ -132,15 +132,15 @@ fn parse_binding(args: &[String]) -> Result<Binding, String> {
 impl Given {
     fn into_binding(self) -> Result<Binding, String> {
         if !self.direct.is_empty() && !self.gestures.is_empty() {
-            return Err("give one action, or gesture=action pairs, not both".into());
+            return Err("give actions, or gesture=action pairs, not both".into());
         }
         if self.gestures.is_empty() {
-            let action = one("the button", self.direct).map_err(|e| format!("{e}; quote an action with spaces"))?;
-            return Ok(Binding::Direct(action));
+            return Ok(Binding::Direct(slot(self.direct)?));
         }
         let mut g = Gestures::default();
         for (name, actions) in self.gestures {
-            *slot_mut(&mut g, name).expect("a name from GESTURES") = Some(one(name, actions)?);
+            let action = slot(actions).map_err(|e| format!("{name}: {e}"))?;
+            *slot_mut(&mut g, name).expect("a name from GESTURES") = Some(action);
         }
         if let Some(why) = g.conflict() {
             return Err(why.into());
@@ -149,12 +149,12 @@ impl Given {
     }
 }
 
-/// Each slot takes a single action.
-fn one(slot: &str, mut actions: Vec<Action>) -> Result<Action, String> {
+/// What a slot holds: the one action given, or a list of several.
+fn slot(mut actions: Vec<Action>) -> Result<Action, String> {
     match actions.len() {
         0 => Err("no action given".into()),
         1 => Ok(actions.remove(0)),
-        n => Err(format!("{slot} takes one action, not {n}")),
+        _ => Action::list(actions).map_err(|e| e.to_string()),
     }
 }
 
@@ -163,24 +163,40 @@ fn quoted(s: &str) -> String {
     serde_json::Value::from(s).to_string()
 }
 
+/// An action as it is written in the config file: a string, or an array for a list.
+fn render_action(a: &Action) -> String {
+    match a {
+        Action::List(list) => {
+            let items: Vec<String> = list.iter().map(|a| quoted(&a.to_string())).collect();
+            format!("[{}]", items.join(", "))
+        }
+        a => quoted(&a.to_string()),
+    }
+}
+
 /// A binding as it is written in the config file.
 fn render(b: &Binding) -> String {
     match b {
-        Binding::Direct(a) => quoted(&a.to_string()),
+        Binding::Direct(a) => render_action(a),
         Binding::Gestures(g) => {
             let pairs: Vec<String> =
-                set_gestures(g).map(|(name, a)| format!("{name} = {}", quoted(&a.to_string()))).collect();
+                set_gestures(g).map(|(name, a)| format!("{name} = {}", render_action(a))).collect();
             format!("{{ {} }}", pairs.join(", "))
         }
     }
 }
 
+fn action_json(a: &Action) -> serde_json::Value {
+    match a {
+        Action::List(list) => list.iter().map(|a| serde_json::Value::from(a.to_string())).collect(),
+        a => a.to_string().into(),
+    }
+}
+
 fn to_json(b: &Binding) -> serde_json::Value {
     match b {
-        Binding::Direct(a) => a.to_string().into(),
-        Binding::Gestures(g) => {
-            set_gestures(g).map(|(name, a)| (name.to_string(), serde_json::Value::from(a.to_string()))).collect()
-        }
+        Binding::Direct(a) => action_json(a),
+        Binding::Gestures(g) => set_gestures(g).map(|(name, a)| (name.to_string(), action_json(a))).collect(),
     }
 }
 
@@ -376,7 +392,7 @@ mod tests {
         assert_eq!(parse(&["none"]).unwrap(), Binding::Direct(Action::None));
         assert!(parse(&["key:nope"]).unwrap_err().contains("unknown key"));
         assert!(parse(&["alt+left"]).unwrap_err().contains("is not an action"));
-        assert_eq!(parse(&[]).unwrap_err(), "no action given; quote an action with spaces");
+        assert_eq!(parse(&[]).unwrap_err(), "no action given");
     }
 
     #[test]
@@ -405,13 +421,25 @@ mod tests {
     #[test]
     fn rejects_what_cannot_be_one_binding() {
         let e = parse(&["key:a", "tap=key:b"]).unwrap_err();
-        assert_eq!(e, "give one action, or gesture=action pairs, not both");
-        let e = parse(&["key:a", "key:b"]).unwrap_err();
-        assert_eq!(e, "the button takes one action, not 2; quote an action with spaces");
-        let e = parse(&["tap=key:a", "up=key:b", "tap=key:c"]).unwrap_err();
-        assert_eq!(e, "tap takes one action, not 2");
+        assert_eq!(e, "give actions, or gesture=action pairs, not both");
+        let e = parse(&["key:a", "none"]).unwrap_err();
+        assert!(e.contains("cannot be part of a list"), "{e}");
+        let e = parse(&["tap=key:a", "tap=none"]).unwrap_err();
+        assert!(e.starts_with("tap: ") && e.contains("cannot be part of a list"), "{e}");
         let e = parse(&["toggle=mouse:left", "tap=none"]).unwrap_err();
         assert_eq!(e, "toggle cannot be combined with other gestures");
+    }
+
+    #[test]
+    fn several_actions_make_a_list() {
+        let b = parse(&["key:alt+left", "haptic:knock"]).unwrap();
+        assert_eq!(render(&b), r#"["key:KEY_LEFTALT+KEY_LEFT", "haptic:knock"]"#);
+        assert_eq!(to_json(&b), serde_json::json!(["key:KEY_LEFTALT+KEY_LEFT", "haptic:knock"]));
+        let b = parse(&["tap=key:super", "hold=key:super+tab", "hold=haptic:knock"]).unwrap();
+        let want = r#"{ tap = "key:KEY_LEFTMETA", hold = ["key:KEY_LEFTMETA+KEY_TAB", "haptic:knock"] }"#;
+        assert_eq!(render(&b), want);
+        let Binding::Gestures(g) = &b else { panic!("expected gestures") };
+        assert_eq!(g.hold.as_ref().unwrap().parts().len(), 2);
     }
 
     #[test]

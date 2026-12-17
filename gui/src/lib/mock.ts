@@ -37,7 +37,15 @@ const config: ConfigView = {
 	path: snapshot.configPath,
 	buttons: {
 		back: { kind: 'direct', action: 'key:KEY_LEFTALT+KEY_LEFT' },
-		haptic: { kind: 'gestures', gestures: { tap: 'key:KEY_LEFTMETA', up: 'key:KEY_VOLUMEUP', down: 'key:KEY_VOLUMEDOWN' } }
+		haptic: {
+			kind: 'gestures',
+			gestures: {
+				tap: 'key:KEY_LEFTMETA',
+				hold: ['key:KEY_LEFTMETA+KEY_TAB', 'haptic:knock'],
+				up: 'key:KEY_VOLUMEUP',
+				down: 'key:KEY_VOLUMEDOWN'
+			}
+		}
 	},
 	smooth: true,
 	speed: 1.5,

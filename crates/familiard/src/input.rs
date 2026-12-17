@@ -191,7 +191,8 @@ struct Control {
     name: &'static str,
     binding: Binding,
     recognizer: Option<Recognizer>,
-    held: Option<Held>,
+    /// Undone in reverse order when the button is let go.
+    held: Vec<Held>,
 }
 
 struct DeviceInput {
@@ -278,7 +279,7 @@ impl Engine {
                             Binding::Direct(_) => None,
                         };
                         let name = reprog::control_name(cid).unwrap_or("control");
-                        (cid, Control { name, binding, recognizer, held: None })
+                        (cid, Control { name, binding, recognizer, held: Vec::new() })
                     })
                     .collect();
                 self.devices.insert(
@@ -504,6 +505,11 @@ impl Engine {
             Action::SmartShiftToggle => worker.device(key.1, DeviceAction::SmartShiftToggle),
             Action::Host(n) => worker.device(key.1, DeviceAction::Host(*n)),
             Action::DpiCycle(list) => worker.device(key.1, DeviceAction::DpiCycle(list.clone())),
+            Action::List(list) => {
+                for a in list {
+                    self.thumb_tap(key, a, worker.clone());
+                }
+            }
             // The config refuses dpi-shift here, since a tap is never held.
             Action::DpiShift(_) | Action::None => {}
         }
@@ -518,7 +524,7 @@ impl Engine {
             }
             Binding::Gestures(g) if g.toggle.is_some() => {
                 let action = g.toggle.clone().expect("checked above");
-                if c.held.is_some() {
+                if !c.held.is_empty() {
                     self.stop(key, cid);
                 } else {
                     self.start(key, cid, &action, "toggle");
@@ -560,7 +566,8 @@ impl Engine {
     }
 
     /// Runs the action for a recognised gesture. Held actions are pressed and
-    /// released at once, except a hold, which lasts until the button is let go.
+    /// released at once, one after another in a list, except a hold, which
+    /// lasts until the button is let go.
     fn fire(&mut self, key: &(PathBuf, u8), cid: u16, t: Trigger) {
         let Some(c) = self.devices.get(key).and_then(|d| d.controls.get(&cid)) else { return };
         let Binding::Gestures(g) = &c.binding else { return };
@@ -572,9 +579,13 @@ impl Engine {
         };
         let Some(action) = action else { return };
         let gesture = trigger_name(t);
-        self.start(key, cid, &action, gesture);
         let still_down = self.devices.get(key).is_some_and(|d| d.pressed.contains(&cid));
-        if !(t == Trigger::Hold && still_down) {
+        if t == Trigger::Hold && still_down {
+            self.start(key, cid, &action, gesture);
+            return;
+        }
+        for a in action.parts() {
+            self.start(key, cid, a, gesture);
             self.stop(key, cid);
         }
     }
@@ -585,11 +596,18 @@ impl Engine {
             debug!("screen is locked; ignoring {action}");
             return;
         }
+        if let Action::List(list) = action {
+            for a in list {
+                self.start(key, cid, a, gesture);
+            }
+            return;
+        }
         let Some(d) = self.devices.get_mut(key) else { return };
         let Some(c) = d.controls.get_mut(&cid) else { return };
         debug!(control = c.name, gesture, %action, "action");
         match action {
-            Action::None => {}
+            // Lists are started item by item above.
+            Action::None | Action::List(_) => {}
             Action::Keys(names) => {
                 let Some(codes) = key_codes(names) else { return };
                 // With modifiers, only they stay down, so Alt+Tab keeps the switcher
@@ -605,7 +623,7 @@ impl Engine {
                         return;
                     }
                 }
-                c.held = Some(Held::Keys(held.clone()));
+                c.held.push(Held::Keys(held.clone()));
                 if held.len() < names.len() {
                     self.tap(&rest);
                 }
@@ -618,7 +636,7 @@ impl Engine {
             Action::Mouse(b) => {
                 let Some(code) = key_code(b.evdev()) else { return };
                 match self.output.key(code, true) {
-                    Ok(()) => c.held = Some(Held::Keys(vec![code])),
+                    Ok(()) => c.held.push(Held::Keys(vec![code])),
                     Err(e) => warn!("cannot inject input: {e}"),
                 }
             }
@@ -626,7 +644,7 @@ impl Engine {
             Action::DpiCycle(list) => d.worker.device(key.1, DeviceAction::DpiCycle(list.clone())),
             Action::DpiShift(dpi) => {
                 d.worker.device(key.1, DeviceAction::DpiShift(Some(*dpi)));
-                c.held = Some(Held::DpiShift);
+                c.held.push(Held::DpiShift);
             }
             Action::Haptic(w) => d.worker.device(key.1, DeviceAction::Haptic(*w)),
             Action::Dpi(dpi) => d.worker.device(key.1, DeviceAction::Dpi(*dpi)),
@@ -638,14 +656,15 @@ impl Engine {
     fn stop(&mut self, key: &(PathBuf, u8), cid: u16) {
         let Some(d) = self.devices.get_mut(key) else { return };
         let Some(c) = d.controls.get_mut(&cid) else { return };
-        match c.held.take() {
-            Some(Held::Keys(codes)) => {
-                for &code in codes.iter().rev() {
-                    let _ = self.output.key(code, false);
+        while let Some(held) = c.held.pop() {
+            match held {
+                Held::Keys(codes) => {
+                    for &code in codes.iter().rev() {
+                        let _ = self.output.key(code, false);
+                    }
                 }
+                Held::DpiShift => d.worker.device(key.1, DeviceAction::DpiShift(None)),
             }
-            Some(Held::DpiShift) => d.worker.device(key.1, DeviceAction::DpiShift(None)),
-            None => {}
         }
     }
 

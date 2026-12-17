@@ -2,8 +2,8 @@
 //! [`Link`](crate::Link) without hardware.
 //!
 //! It implements enough of Root, Feature Set, FW Version, Device Name, Unified
-//! Battery and Adjustable DPI to be identified and configured, and can be
-//! disconnected and reconnected like a mouse going to sleep.
+//! Battery, Adjustable DPI and Haptic to be identified and configured, and can
+//! be disconnected and reconnected like a mouse going to sleep.
 
 use std::collections::VecDeque;
 use std::io;
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use crate::transport::{Wake, Writer};
 use crate::{ReportKind, Transport};
 
-const FEATURES: [u16; 9] = [0x0000, 0x0001, 0x0003, 0x0005, 0x1004, 0x2201, 0x1B04, 0x2121, 0x2150];
+const FEATURES: [u16; 10] = [0x0000, 0x0001, 0x0003, 0x0005, 0x1004, 0x2201, 0x1B04, 0x2121, 0x2150, 0x19B0];
 const REPROG_INDEX: u8 = 6;
 const WHEEL_INDEX: u8 = 7;
 const THUMB_INDEX: u8 = 8;
@@ -47,6 +47,8 @@ pub struct SimState {
     pub wheel_writes: Vec<u8>,
     /// Thumb wheel diverted and inverted.
     pub thumb: (bool, bool),
+    /// Waveforms played, oldest first.
+    pub haptics: Vec<u8>,
     held: Vec<u16>,
     pending: VecDeque<Vec<u8>>,
     woken: bool,
@@ -78,6 +80,7 @@ impl Sim {
                 wheel_mode: 0,
                 wheel_writes: Vec::new(),
                 thumb: (false, false),
+                haptics: Vec::new(),
                 held: Vec::new(),
                 pending: VecDeque::new(),
                 woken: false,
@@ -298,6 +301,10 @@ impl SimState {
             (0x2150, 2) => {
                 self.thumb = (p[0] & 0x01 != 0, p[1] & 0x01 != 0);
                 reply(req, &p[..2])
+            }
+            (0x19B0, 4) => {
+                self.haptics.push(p[0]);
+                reply(req, &[])
             }
             (0x1B04, 0) => reply(req, &[CONTROLS.len() as u8]),
             (0x1B04, 1) => {

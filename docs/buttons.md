@@ -63,6 +63,34 @@ Give a table instead of a single action:
 
 The pointer keeps moving while you swipe; only the direction is used.
 
+## Several actions at once
+
+Anywhere an action goes, a list of actions in square brackets can go instead.
+Here a hold on the thumb panel opens the window switcher and taps back so you
+feel that it registered:
+
+```toml
+[profile.default.buttons]
+haptic = { tap = "key:super", hold = ["key:super+tab", "haptic:knock"] }
+back = ["key:alt+left", "haptic:sharp-collision"]
+
+[profile.default.thumb-wheel]
+tap = ["key:playpause", "haptic:damp-collision"]
+```
+
+The actions start in the order written. A list bound straight to a button, or
+set for `hold` or `toggle`, follows the button: each action that can be held,
+such as a `key:` shortcut, a mouse button or `dpi-shift`, stays held as it
+would on its own, and they are all let go in reverse order when you release
+the button. The other actions run once. For `tap`, `double`, a swipe and a
+thumb wheel tap, each action is pressed and let go before the next one starts.
+
+A list needs at least two actions and cannot contain `none` or another list.
+A button bound to a list that includes a mouse button is not remapped inside
+the mouse; the daemon sends the click itself. The window shows a list in words
+but cannot edit it; change it here, or replace it with a single action in the
+window.
+
 ## From the command line
 
 `familiar bind` changes the config file for you and has the daemon apply it
@@ -77,8 +105,10 @@ familiar unbind back              # make it normal again
 ```
 
 Gestures replace the button's whole binding, so name every gesture it should
-have. Quote an action that contains spaces. `--profile work` changes another
-profile instead of `default`.
+have. Quote an action that contains spaces. Several actions, or a gesture
+given more than once, make a list: `familiar bind haptic hold=key:super+tab
+hold=haptic:knock`. `--profile work` changes another profile instead of
+`default`.
 
 ## Timing
 

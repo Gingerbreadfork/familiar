@@ -117,12 +117,43 @@ async fn reload(app: State<'_, App>) -> Result<()> {
     d.manager().await.map_err(err)?.reload().await.map_err(zerr)
 }
 
+/// An action as the page sees it: a string, or a list as an array of strings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum ActionView {
+    One(String),
+    List(Vec<String>),
+}
+
+impl From<&Action> for ActionView {
+    fn from(a: &Action) -> Self {
+        match a {
+            Action::List(list) => ActionView::List(list.iter().map(Action::to_string).collect()),
+            a => ActionView::One(a.to_string()),
+        }
+    }
+}
+
+impl TryFrom<ActionView> for Action {
+    type Error = String;
+
+    fn try_from(v: ActionView) -> Result<Self> {
+        match v {
+            ActionView::One(s) => s.parse().map_err(err),
+            ActionView::List(list) => {
+                let actions = list.iter().map(|s| s.parse()).collect::<std::result::Result<_, _>>().map_err(err)?;
+                Action::list(actions).map_err(err)
+            }
+        }
+    }
+}
+
 /// A button binding as the page edits it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum BindingView {
-    Direct { action: String },
-    Gestures { gestures: BTreeMap<String, String> },
+    Direct { action: ActionView },
+    Gestures { gestures: BTreeMap<String, ActionView> },
 }
 
 const GESTURE_KEYS: &[&str] = &[
@@ -161,14 +192,14 @@ fn gesture_slot<'g>(g: &'g mut Gestures, key: &str) -> Option<&'g mut Option<Act
 impl From<&Binding> for BindingView {
     fn from(b: &Binding) -> Self {
         match b {
-            Binding::Direct(a) => BindingView::Direct { action: a.to_string() },
+            Binding::Direct(a) => BindingView::Direct { action: a.into() },
             Binding::Gestures(g) => {
                 let mut copy = (**g).clone();
                 let gestures = GESTURE_KEYS
                     .iter()
                     .filter_map(|k| {
                         let a = gesture_slot(&mut copy, k)?.as_ref()?;
-                        Some((k.to_string(), a.to_string()))
+                        Some((k.to_string(), a.into()))
                     })
                     .collect();
                 BindingView::Gestures { gestures }
@@ -182,12 +213,12 @@ impl TryFrom<BindingView> for Binding {
 
     fn try_from(v: BindingView) -> Result<Self> {
         match v {
-            BindingView::Direct { action } => Ok(Binding::Direct(action.parse().map_err(err)?)),
+            BindingView::Direct { action } => Ok(Binding::Direct(action.try_into()?)),
             BindingView::Gestures { gestures } => {
                 let mut g = Gestures::default();
                 for (k, a) in gestures {
                     let slot = gesture_slot(&mut g, &k).ok_or_else(|| format!("unknown gesture {k:?}"))?;
-                    *slot = Some(a.parse().map_err(|e| format!("{k}: {e}"))?);
+                    *slot = Some(a.try_into().map_err(|e| format!("{k}: {e}"))?);
                 }
                 if let Some(why) = g.conflict() {
                     return Err(why.to_string());
@@ -203,7 +234,7 @@ impl TryFrom<BindingView> for Binding {
 struct ThumbView {
     mode: String,
     speed: f32,
-    tap: Option<String>,
+    tap: Option<ActionView>,
 }
 
 #[derive(Serialize)]
@@ -261,7 +292,7 @@ async fn config(app: State<'_, App>) -> Result<ConfigView> {
     let thumb = w.thumb.map(|t| ThumbView {
         mode: mode_name(t.mode()).into(),
         speed: t.speed(),
-        tap: t.tap.as_ref().map(Action::to_string),
+        tap: t.tap.as_ref().map(ActionView::from),
     });
     Ok(ConfigView {
         path: path.display().to_string(),
@@ -300,7 +331,7 @@ async fn set_scroll(app: State<'_, App>, smooth: bool, speed: f32) -> Result<()>
 async fn set_thumb(app: State<'_, App>, thumb: Option<ThumbView>) -> Result<()> {
     let thumb = thumb
         .map(|t| -> Result<ThumbWheel> {
-            let tap = t.tap.filter(|s| !s.is_empty()).map(|s| s.parse::<Action>().map_err(err)).transpose()?;
+            let tap = t.tap.filter(|v| *v != ActionView::One(String::new())).map(Action::try_from).transpose()?;
             Ok(ThumbWheel { mode: Some(mode_from(&t.mode)?), speed: Some(t.speed), tap })
         })
         .transpose()?;
@@ -402,31 +433,56 @@ mod tests {
     fn bindings_round_trip_through_the_page_shape() {
         let direct = Binding::Direct("key:alt+left".parse().unwrap());
         let view = BindingView::from(&direct);
-        assert!(matches!(&view, BindingView::Direct { action } if action == "key:KEY_LEFTALT+KEY_LEFT"));
+        assert!(matches!(&view, BindingView::Direct { action: ActionView::One(a) } if a == "key:KEY_LEFTALT+KEY_LEFT"));
         assert_eq!(Binding::try_from(view).unwrap(), direct);
 
         let mut gestures = BTreeMap::new();
-        gestures.insert("tap".to_string(), "key:super".to_string());
-        gestures.insert("up-left".to_string(), "key:volumeup".to_string());
+        gestures.insert("tap".to_string(), ActionView::One("key:super".into()));
+        gestures.insert("up-left".to_string(), ActionView::One("key:volumeup".into()));
         let binding = Binding::try_from(BindingView::Gestures { gestures }).unwrap();
         let back = BindingView::from(&binding);
         let BindingView::Gestures { gestures } = back else { panic!("expected gestures") };
-        assert_eq!(gestures["up-left"], "key:KEY_VOLUMEUP");
+        assert_eq!(gestures["up-left"], ActionView::One("key:KEY_VOLUMEUP".into()));
         assert_eq!(gestures.len(), 2);
+    }
+
+    #[test]
+    fn lists_round_trip_through_the_page_shape() {
+        let list = |items: &[&str]| ActionView::List(items.iter().map(|s| s.to_string()).collect());
+        let direct = Binding::Direct(
+            Action::list(vec!["key:alt+left".parse().unwrap(), "haptic:sharp-collision".parse().unwrap()]).unwrap(),
+        );
+        let view = BindingView::from(&direct);
+        let json = serde_json::to_string(&view).unwrap();
+        assert_eq!(json, r#"{"kind":"direct","action":["key:KEY_LEFTALT+KEY_LEFT","haptic:sharp-collision"]}"#);
+        let parsed: BindingView = serde_json::from_str(&json).unwrap();
+        assert_eq!(Binding::try_from(parsed).unwrap(), direct);
+
+        let mut gestures = BTreeMap::new();
+        gestures.insert("tap".to_string(), ActionView::One("key:super".into()));
+        gestures.insert("hold".to_string(), list(&["key:super+tab", "haptic:knock"]));
+        let binding = Binding::try_from(BindingView::Gestures { gestures }).unwrap();
+        let BindingView::Gestures { gestures } = BindingView::from(&binding) else { panic!("expected gestures") };
+        assert_eq!(gestures["hold"], list(&["key:KEY_LEFTMETA+KEY_TAB", "haptic:knock"]));
+        assert_eq!(gestures["tap"], ActionView::One("key:KEY_LEFTMETA".into()));
+
+        for bad in [list(&["key:a"]), list(&["none", "key:a"]), list(&["key:a", "key:nonsense"])] {
+            assert!(Binding::try_from(BindingView::Direct { action: bad.clone() }).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
     fn rejects_what_the_daemon_would_reject() {
         let mut bad = BTreeMap::new();
-        bad.insert("sideways".to_string(), "none".to_string());
+        bad.insert("sideways".to_string(), ActionView::One("none".into()));
         assert!(Binding::try_from(BindingView::Gestures { gestures: bad }).is_err());
 
         let mut both = BTreeMap::new();
-        both.insert("toggle".to_string(), "mouse:left".to_string());
-        both.insert("tap".to_string(), "none".to_string());
+        both.insert("toggle".to_string(), ActionView::One("mouse:left".into()));
+        both.insert("tap".to_string(), ActionView::One("none".into()));
         assert!(Binding::try_from(BindingView::Gestures { gestures: both }).is_err());
 
-        assert!(Binding::try_from(BindingView::Direct { action: "key:nonsense".into() }).is_err());
+        assert!(Binding::try_from(BindingView::Direct { action: ActionView::One("key:nonsense".into()) }).is_err());
         assert!(mode_from("spin").is_err());
         assert_eq!(check_action("key:ctrl+c".into()).unwrap(), "key:KEY_LEFTCTRL+KEY_C");
     }

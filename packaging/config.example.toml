@@ -28,11 +28,12 @@ thumb-invert = false
 # [device."1A2B3C4D"]
 # dpi = 2000
 
-# Buttons; see docs/buttons.md for every action and gesture.
+# Buttons; see docs/buttons.md for every action and gesture. Square brackets
+# hold a list of actions that run together.
 # [profile.default.buttons]
 # back = "key:alt+left"
 # smartshift = "smartshift:toggle"
-# haptic = { tap = "key:super", up = "key:volumeup", down = "key:volumedown" }
+# haptic = { tap = "key:super", hold = ["key:super+tab", "haptic:knock"], up = "key:volumeup", down = "key:volumedown" }
 
 # How long a press takes to become a hold, and how quickly a second tap must
 # follow to make a double tap, in milliseconds.

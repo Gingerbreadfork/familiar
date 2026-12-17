@@ -5,11 +5,14 @@
 //! back = "key:alt+left"                    # acts like a key while held
 //! haptic = { tap = "key:super", hold = "haptic:completed" }
 //! middle = { tap = "mouse:middle", up = "key:super+page_up", down = "key:super+page_down" }
+//! forward = ["key:super", "haptic:knock"]  # several actions at once
 //! ```
 
 use std::fmt;
 
 use hidpp::features::haptic::Waveform;
+use serde::de::{self, MapAccess, SeqAccess, Visitor};
+use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -76,17 +79,50 @@ pub enum Action {
     SmartShiftToggle,
     /// Easy-Switch channel, numbered from 1.
     Host(u8),
+    /// Several actions started in the order written, made with [`Action::list`].
+    /// Written in the config as an array; there is no string form.
+    List(Vec<Action>),
 }
 
 impl Action {
     /// Actions that have a pressed and a released state follow the button.
     pub fn is_held(&self) -> bool {
-        matches!(self, Action::Keys(_) | Action::Mouse(_) | Action::DpiShift(_))
+        match self {
+            Action::List(list) => list.iter().any(Action::is_held),
+            a => matches!(a, Action::Keys(_) | Action::Mouse(_) | Action::DpiShift(_)),
+        }
     }
 
     /// Whether this action sends keys or buttons through the virtual input device.
     pub fn needs_output(&self) -> bool {
-        matches!(self, Action::Keys(_) | Action::Press(_) | Action::Mouse(_))
+        match self {
+            Action::List(list) => list.iter().any(Action::needs_output),
+            a => matches!(a, Action::Keys(_) | Action::Press(_) | Action::Mouse(_)),
+        }
+    }
+
+    /// A list of at least two actions, none of them `none` or another list.
+    pub fn list(actions: Vec<Action>) -> Result<Action, ActionError> {
+        if actions.iter().any(|a| matches!(a, Action::List(_))) {
+            return Err(ActionError("a list of actions cannot hold another list".into()));
+        }
+        if actions.contains(&Action::None) {
+            return Err(ActionError("\"none\" cannot be part of a list of actions".into()));
+        }
+        if actions.len() < 2 {
+            return Err(ActionError(
+                "a list needs at least two actions; write a single action without brackets".into(),
+            ));
+        }
+        Ok(Action::List(actions))
+    }
+
+    /// The actions this one runs: the items of a list, or itself.
+    pub fn parts(&self) -> &[Action] {
+        match self {
+            Action::List(list) => list,
+            a => std::slice::from_ref(a),
+        }
     }
 }
 
@@ -257,20 +293,80 @@ impl fmt::Display for Action {
             Action::DpiShift(d) => write!(f, "dpi-shift:{d}"),
             Action::SmartShiftToggle => f.write_str("smartshift:toggle"),
             Action::Host(n) => write!(f, "host:{n}"),
+            Action::List(list) => {
+                let items: Vec<String> = list.iter().map(|a| format!("{:?}", a.to_string())).collect();
+                write!(f, "[{}]", items.join(", "))
+            }
         }
     }
 }
 
 impl Serialize for Action {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.collect_str(self)
+        match self {
+            Action::List(list) => {
+                let mut seq = s.serialize_seq(Some(list.len()))?;
+                for a in list {
+                    seq.serialize_element(a)?;
+                }
+                seq.end()
+            }
+            a => s.collect_str(a),
+        }
+    }
+}
+
+/// Reads an action from a string, or a list from an array of strings.
+struct ActionVisitor;
+
+impl<'de> Visitor<'de> for ActionVisitor {
+    type Value = Action;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("an action or a list of actions")
+    }
+
+    fn visit_str<E: de::Error>(self, s: &str) -> Result<Action, E> {
+        s.parse().map_err(E::custom)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Action, A::Error> {
+        let mut list = Vec::new();
+        while let Some(ListItem(a)) = seq.next_element()? {
+            list.push(a);
+        }
+        Action::list(list).map_err(de::Error::custom)
+    }
+}
+
+/// One action inside a list, which must be a string.
+struct ListItem(Action);
+
+impl<'de> Deserialize<'de> for ListItem {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Item;
+        impl<'de> Visitor<'de> for Item {
+            type Value = Action;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("an action")
+            }
+
+            fn visit_str<E: de::Error>(self, s: &str) -> Result<Action, E> {
+                s.parse().map_err(E::custom)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, _: A) -> Result<Action, A::Error> {
+                Err(de::Error::custom("a list of actions cannot hold another list"))
+            }
+        }
+        d.deserialize_any(Item).map(ListItem)
     }
 }
 
 impl<'de> Deserialize<'de> for Action {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(d)?;
-        s.parse().map_err(serde::de::Error::custom)
+        d.deserialize_any(ActionVisitor)
     }
 }
 
@@ -390,16 +486,28 @@ impl Serialize for Binding {
 
 impl<'de> Deserialize<'de> for Binding {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Raw {
-            Direct(String),
-            Gestures(Box<Gestures>),
+        struct BindingVisitor;
+        impl<'de> Visitor<'de> for BindingVisitor {
+            type Value = Binding;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("an action, a list of actions or a table of gestures")
+            }
+
+            fn visit_str<E: de::Error>(self, s: &str) -> Result<Binding, E> {
+                ActionVisitor.visit_str(s).map(Binding::Direct)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Binding, A::Error> {
+                ActionVisitor.visit_seq(seq).map(Binding::Direct)
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Binding, A::Error> {
+                let g = Gestures::deserialize(de::value::MapAccessDeserializer::new(map))?;
+                Ok(Binding::Gestures(Box::new(g)))
+            }
         }
-        match Raw::deserialize(d)? {
-            Raw::Direct(s) => s.parse().map(Binding::Direct).map_err(serde::de::Error::custom),
-            Raw::Gestures(g) => Ok(Binding::Gestures(g)),
-        }
+        d.deserialize_any(BindingVisitor)
     }
 }
 
@@ -451,6 +559,46 @@ mod tests {
         assert!(t.buttons["haptic"].needs_motion());
         assert!(toml::from_str::<T>("[buttons]\nback = { tapp = \"none\" }").is_err());
         assert!(toml::from_str::<T>("[buttons]\nback = \"key:nope\"").is_err());
+    }
+
+    #[test]
+    fn parses_lists_of_actions() {
+        #[derive(Deserialize)]
+        struct T {
+            buttons: std::collections::BTreeMap<String, Binding>,
+        }
+        let t: T = toml::from_str(
+            r#"
+            [buttons]
+            back = ["key:alt+left", "haptic:sharp-collision"]
+            haptic = { tap = "key:super", hold = ["key:super+tab", "haptic:knock"] }
+            "#,
+        )
+        .unwrap();
+        let Binding::Direct(back) = &t.buttons["back"] else { panic!("expected a direct binding") };
+        let alt_left = Action::Keys(vec!["KEY_LEFTALT".into(), "KEY_LEFT".into()]);
+        assert_eq!(back.parts(), [alt_left, Action::Haptic(Waveform::SharpCollision)]);
+        assert!(back.is_held() && back.needs_output());
+        let Binding::Gestures(g) = &t.buttons["haptic"] else { panic!("expected gestures") };
+        assert_eq!(g.hold.as_ref().unwrap().parts()[1], Action::Haptic(Waveform::Knock));
+
+        let quiet = Action::list(vec![Action::Haptic(Waveform::Knock), Action::Dpi(800)]).unwrap();
+        assert!(!quiet.is_held() && !quiet.needs_output());
+        assert_eq!(quiet.to_string(), r#"["haptic:knock", "dpi:800"]"#);
+        assert_eq!(Action::Dpi(800).parts(), [Action::Dpi(800)]);
+        assert!(Action::list(vec![quiet.clone(), Action::Dpi(400)]).is_err());
+
+        for (bad, why) in [
+            (r#"back = ["key:a"]"#, "at least two"),
+            ("back = []", "at least two"),
+            (r#"back = ["none", "key:a"]"#, "\"none\""),
+            (r#"back = ["key:a", ["key:b", "key:c"]]"#, "another list"),
+            (r#"back = { hold = ["key:a", "key:nope"] }"#, "unknown key"),
+            ("back = { tap = \"frob:1\" }", "not an action"),
+        ] {
+            let err = toml::from_str::<T>(&format!("[buttons]\n{bad}\n")).err().expect(bad).to_string();
+            assert!(err.contains(why), "{bad}: {err}");
+        }
     }
 
     #[test]

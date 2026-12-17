@@ -200,6 +200,15 @@ mod tests {
     }
 
     #[test]
+    fn a_list_with_a_mouse_button_is_diverted() {
+        let list = Action::list(vec![Action::Mouse(MouseButton::Middle), "haptic:knock".parse().unwrap()]).unwrap();
+        let b = BTreeMap::from([("back".to_string(), Binding::Direct(list))]);
+        let p = plan(&b, &mx4());
+        assert_eq!(p.controls.get(&0x0053), Some(&Handling::Divert { motion: false }));
+        assert!(b["back"].needs_output());
+    }
+
+    #[test]
     fn reports_buttons_the_device_lacks() {
         let p = plan(&bindings(&[("gesture", "key:f24")]), &mx4());
         assert!(p.controls.is_empty());
