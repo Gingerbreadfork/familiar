@@ -83,6 +83,11 @@ impl Action {
     pub fn is_held(&self) -> bool {
         matches!(self, Action::Keys(_) | Action::Mouse(_) | Action::DpiShift(_))
     }
+
+    /// Whether this action sends keys or buttons through the virtual input device.
+    pub fn needs_output(&self) -> bool {
+        matches!(self, Action::Keys(_) | Action::Press(_) | Action::Mouse(_))
+    }
 }
 
 /// Whether an evdev key name is Ctrl, Shift, Alt, AltGr or Super.
@@ -329,6 +334,26 @@ impl Gestures {
     pub fn has_diagonals(&self) -> bool {
         self.up_left.is_some() || self.up_right.is_some() || self.down_left.is_some() || self.down_right.is_some()
     }
+
+    /// Every action that is set.
+    pub fn actions(&self) -> impl Iterator<Item = &Action> {
+        [
+            &self.toggle,
+            &self.tap,
+            &self.double,
+            &self.hold,
+            &self.up,
+            &self.down,
+            &self.left,
+            &self.right,
+            &self.up_left,
+            &self.up_right,
+            &self.down_left,
+            &self.down_right,
+        ]
+        .into_iter()
+        .flatten()
+    }
 }
 
 /// What one button does: either acts as a single action that follows the
@@ -343,6 +368,14 @@ impl Binding {
     /// Whether the device has to report pointer movement while this button is held.
     pub fn needs_motion(&self) -> bool {
         matches!(self, Binding::Gestures(g) if g.has_directions())
+    }
+
+    /// Whether any of its actions sends keys or buttons through the virtual input device.
+    pub fn needs_output(&self) -> bool {
+        match self {
+            Binding::Direct(a) => a.needs_output(),
+            Binding::Gestures(g) => g.actions().any(Action::needs_output),
+        }
     }
 }
 
@@ -418,5 +451,26 @@ mod tests {
         assert!(t.buttons["haptic"].needs_motion());
         assert!(toml::from_str::<T>("[buttons]\nback = { tapp = \"none\" }").is_err());
         assert!(toml::from_str::<T>("[buttons]\nback = \"key:nope\"").is_err());
+    }
+
+    #[test]
+    fn knows_which_bindings_need_injected_input() {
+        let direct = |s: &str| Binding::Direct(s.parse().unwrap());
+        for s in ["key:f24", "press:alt+tab", "mouse:middle"] {
+            assert!(direct(s).needs_output(), "{s}");
+        }
+        for s in ["shell:true", "haptic:completed", "dpi:800", "dpi-cycle:800,1600", "dpi-shift:400"] {
+            assert!(!direct(s).needs_output(), "{s}");
+        }
+        for s in ["smartshift:toggle", "host:2", "none"] {
+            assert!(!direct(s).needs_output(), "{s}");
+        }
+        let gestures = |g: Gestures| Binding::Gestures(Box::new(g));
+        let quiet = Gestures { tap: Some(Action::Dpi(800)), hold: Some(Action::DpiShift(400)), ..Default::default() };
+        assert!(!gestures(quiet.clone()).needs_output());
+        assert!(gestures(Gestures { down_right: Some(Action::Mouse(MouseButton::Back)), ..quiet }).needs_output());
+        assert!(
+            gestures(Gestures { toggle: Some(Action::Mouse(MouseButton::Left)), ..Default::default() }).needs_output()
+        );
     }
 }

@@ -37,6 +37,9 @@ pub enum InputMsg {
         counts: WheelCounts,
         worker: worker::Sender,
     },
+    /// Gets the output ready and answers whether it can be used, saying why not
+    /// when it cannot. Asked before anything that needs it is diverted.
+    Prepare(mpsc::Sender<Result<(), String>>),
     /// The device went away; anything it held down is released.
     Offline {
         endpoint: PathBuf,
@@ -124,6 +127,15 @@ impl Output for Uinput {
         let evs: Vec<evdev::InputEvent> =
             events.iter().map(|&(axis, v)| evdev::InputEvent::new(evdev::EventType::RELATIVE.0, axis, v)).collect();
         self.device()?.emit(&evs)
+    }
+}
+
+/// Why the output cannot be used, in words a user can act on.
+fn output_problem(e: &io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::PermissionDenied => "/dev/uinput is not writable (permission denied)".into(),
+        io::ErrorKind::NotFound => "/dev/uinput does not exist".into(),
+        _ => format!("the virtual input device cannot be made: {e}"),
     }
 }
 
@@ -259,11 +271,6 @@ impl Engine {
             InputMsg::Bindings { endpoint, index, bindings, wheels, counts, worker } => {
                 let key = (endpoint, index);
                 self.release_all(&key);
-                if (!bindings.is_empty() || wheels.scroll.smooth() || wheels.thumb.is_some())
-                    && let Err(e) = self.output.prepare()
-                {
-                    warn!("cannot inject input: {e}");
-                }
                 let controls = bindings
                     .into_iter()
                     .map(|(cid, binding)| {
@@ -289,6 +296,9 @@ impl Engine {
                         touch: None,
                     },
                 );
+            }
+            InputMsg::Prepare(reply) => {
+                let _ = reply.send(self.output.prepare().map_err(|e| output_problem(&e)));
             }
             InputMsg::Offline { endpoint, index } => {
                 let key = (endpoint, index);
@@ -766,21 +776,30 @@ mod tests {
 
 #[cfg(test)]
 pub mod testing {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use super::*;
 
     /// Records injected keys and scroll frames instead of sending them
-    /// anywhere, and counts how often it was told to get ready.
+    /// anywhere, and counts how often it was told to get ready. While the
+    /// last field is set, getting ready fails as if `/dev/uinput` were not writable.
     #[derive(Clone, Default)]
-    pub struct Recorder(pub Arc<Mutex<Vec<(u16, bool)>>>, pub Arc<Mutex<Vec<Frame>>>, pub Arc<AtomicUsize>);
+    pub struct Recorder(
+        pub Arc<Mutex<Vec<(u16, bool)>>>,
+        pub Arc<Mutex<Vec<Frame>>>,
+        pub Arc<AtomicUsize>,
+        pub Arc<AtomicBool>,
+    );
 
     pub type Frame = Vec<(u16, i32)>;
 
     impl Output for Recorder {
         fn prepare(&mut self) -> io::Result<()> {
             self.2.fetch_add(1, Ordering::SeqCst);
+            if self.3.load(Ordering::SeqCst) {
+                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+            }
             Ok(())
         }
 

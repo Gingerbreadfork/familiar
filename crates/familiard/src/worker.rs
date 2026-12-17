@@ -12,6 +12,7 @@ use std::sync::{Arc, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use familiar_core::actions::Binding;
 use familiar_core::config::{Config, Identity};
 use familiar_core::diversion::{self, Handling, Plan};
 use familiar_core::settings::{self, DeviceSettings};
@@ -291,6 +292,19 @@ fn undivert(index: u8, dev: &mut Device) {
     }
 }
 
+/// Asks the input engine to get its output ready. Returns why it cannot be
+/// used, if it cannot.
+fn check_output(input: &mpsc::Sender<InputMsg>) -> Option<String> {
+    let (reply, answer) = mpsc::channel();
+    if input.send(InputMsg::Prepare(reply)).is_err() {
+        return Some("the input thread has stopped".into());
+    }
+    match answer.recv_timeout(Duration::from_secs(2)) {
+        Ok(ready) => ready.err(),
+        Err(_) => Some("the input thread did not answer".into()),
+    }
+}
+
 /// Diverts or remaps the bound buttons and tells the input engine what each
 /// diverted one does. Returns what could not be done.
 fn apply_buttons(
@@ -302,16 +316,43 @@ fn apply_buttons(
     tx: &mpsc::Sender<Msg>,
 ) -> Vec<String> {
     let bindings = config.buttons("default").unwrap_or_default();
-    let wheels = config.wheels("default").unwrap_or_default();
-    let (smooth, thumb) = (wheels.scroll.smooth(), wheels.thumb.is_some());
+    let mut wheels = config.wheels("default").unwrap_or_default();
     let idle = slot.plan.controls.is_empty() && slot.wheel_before.is_none() && !slot.thumb_diverted;
-    if bindings.is_empty() && !smooth && !thumb && idle {
+    if bindings.is_empty() && !wheels.scroll.smooth() && wheels.thumb.is_none() && idle {
         return Vec::new();
     }
-    let plan = diversion::plan(&bindings, &slot.controls);
+    let mut plan = diversion::plan(&bindings, &slot.controls);
     let mut errors = plan.errors.clone();
+
+    // A control or wheel taken over with nothing able to send its input would go dead.
+    let binding = |cid: u16| reprog::control_name(cid).and_then(|n| bindings.get(n));
+    let injects = |cid: u16, h: &Handling| {
+        matches!(h, Handling::Divert { .. }) && binding(cid).is_some_and(Binding::needs_output)
+    };
+    let wants_output =
+        wheels.scroll.smooth() || wheels.thumb.is_some() || plan.controls.iter().any(|(&cid, h)| injects(cid, h));
+    if wants_output && let Some(why) = input.and_then(check_output) {
+        plan.controls.retain(|&cid, h| {
+            let skip = injects(cid, h);
+            if skip {
+                errors.push(format!(
+                    "{}: cannot send its keys or clicks, {why}",
+                    reprog::control_name(cid).unwrap_or("control")
+                ));
+            }
+            !skip
+        });
+        if wheels.scroll.smooth() {
+            errors.push(format!("smooth scrolling: cannot send scrolling, {why}"));
+            wheels.scroll.smooth = Some(false);
+        }
+        if wheels.thumb.take().is_some() {
+            errors.push(format!("thumb wheel: cannot send its actions, {why}"));
+        }
+    }
+
     errors.extend(diversion::apply(&mut slot.device, &plan, &slot.plan));
-    errors.extend(apply_wheels(slot, smooth, thumb));
+    errors.extend(apply_wheels(slot, wheels.scroll.smooth(), wheels.thumb.is_some()));
     let diverted: BTreeMap<u16, _> = plan
         .controls
         .iter()
@@ -1019,11 +1060,14 @@ mod tests {
         }
 
         async fn rig(config_text: &str) -> Rig {
+            rig_with(config_text, Recorder::default()).await
+        }
+
+        async fn rig_with(config_text: &str, keys: Recorder) -> Rig {
             let config: Config = toml::from_str(config_text).unwrap();
             let (sim, transport) = Sim::receiver(2);
             let cable = Cable::default();
             let transport = Cabled(transport, cable.clone());
-            let keys = Recorder::default();
             let input = input::spawn(Box::new(keys.clone())).unwrap();
             let (utx, mut updates) = unbounded_channel();
             let worker =
@@ -1048,6 +1092,36 @@ mod tests {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
                 self.keys.0.lock().unwrap().clone()
+            }
+
+            /// Loads a new config and reads the settings report it causes.
+            async fn configure(&mut self, config_text: &str) {
+                let config: Config = toml::from_str(config_text).unwrap();
+                let (done, wait) = oneshot::channel();
+                self.worker.send(Command::Configure { config: Arc::new(config), done: Some(done) });
+                wait.await.unwrap().unwrap();
+                while !matches!(next(&mut self.updates).await, Update::Settings { .. }) {}
+            }
+
+            /// The errors the worker reports for the mouse right now.
+            async fn errors(&mut self) -> Vec<String> {
+                let (reply, rx) = oneshot::channel();
+                self.worker.send(Command::Reapply { index: 2, reply });
+                rx.await.unwrap().unwrap();
+                loop {
+                    if let Update::Settings { errors, .. } = next(&mut self.updates).await {
+                        return errors;
+                    }
+                }
+            }
+
+            /// Waits for the next published DPI.
+            async fn dpi(&mut self) -> Option<u16> {
+                loop {
+                    if let Update::Settings { settings, .. } = next(&mut self.updates).await {
+                        return settings.dpi;
+                    }
+                }
             }
 
             async fn stop(self) {
@@ -1094,6 +1168,40 @@ mod tests {
             let r = rig("[profile.default.buttons]\nback = \"mouse:middle\"\n").await;
             tokio::time::sleep(Duration::from_millis(50)).await;
             assert_eq!(r.keys.2.load(Ordering::SeqCst), 0, "a remap inside the mouse needs no output");
+            r.stop().await;
+        }
+
+        #[tokio::test]
+        async fn nothing_that_needs_keys_is_taken_over_while_they_cannot_be_sent() {
+            use std::sync::atomic::Ordering;
+            let text = "[profile.default.buttons]\nback = \"key:f24\"\nforward = \"mouse:middle\"\nhaptic = \"dpi:3200\"\n\
+                        [profile.default.scroll]\nsmooth = true\n[profile.default.thumb-wheel]\nmode = \"volume\"\n";
+            let keys = Recorder::default();
+            keys.3.store(true, Ordering::SeqCst);
+            let mut r = rig_with(text, keys).await;
+            assert!(!r.sim.diverted(0x0053), "back keeps working as a plain button");
+            assert_eq!(r.sim.state().reporting.get(&0x0056), Some(&(0, 0x0052)), "the remap inside the mouse applies");
+            assert!(r.sim.diverted(0x01A0), "a binding that sends no keys is still taken");
+            assert_eq!(r.sim.state().wheel_mode & 0x01, 0, "the wheel is left to the system");
+            assert!(!r.sim.state().thumb.0, "the thumb wheel is left to the system");
+            let errors = r.errors().await;
+            let why = "cannot send its keys or clicks, /dev/uinput is not writable (permission denied)";
+            assert!(errors.contains(&format!("back: {why}")), "{errors:?}");
+            assert!(errors.iter().any(|e| e.starts_with("smooth scrolling: ")), "{errors:?}");
+            assert!(errors.iter().any(|e| e.starts_with("thumb wheel: ")), "{errors:?}");
+            assert_eq!(errors.len(), 3, "{errors:?}");
+
+            assert!(r.sim.press(0x01A0));
+            assert_eq!(r.dpi().await, Some(3200));
+
+            r.keys.3.store(false, Ordering::SeqCst);
+            r.configure(text).await;
+            assert!(r.sim.diverted(0x0053));
+            assert_eq!(r.sim.state().wheel_mode & 0x01, 0x01);
+            assert!(r.sim.state().thumb.0);
+            assert!(r.errors().await.is_empty());
+            r.sim.press(0x0053);
+            assert_eq!(r.keys(1).await, vec![(k("KEY_F24"), true)]);
             r.stop().await;
         }
 
