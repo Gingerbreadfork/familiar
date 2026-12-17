@@ -317,6 +317,7 @@ fn apply_buttons(
 ) -> Vec<String> {
     let bindings = config.buttons("default").unwrap_or_default();
     let mut wheels = config.wheels("default").unwrap_or_default();
+    let timing = config.timing("default").unwrap_or_default();
     let idle = slot.plan.controls.is_empty() && slot.wheel_before.is_none() && !slot.thumb_diverted;
     if bindings.is_empty() && !wheels.scroll.smooth() && wheels.thumb.is_none() && idle {
         return Vec::new();
@@ -370,6 +371,7 @@ fn apply_buttons(
             bindings: diverted,
             wheels,
             counts: slot.counts,
+            timing,
             worker: Sender(tx.clone()),
         };
         let _ = input.send(msg);
@@ -1200,6 +1202,25 @@ mod tests {
             assert_eq!(r.sim.state().wheel_mode & 0x01, 0x01);
             assert!(r.sim.state().thumb.0);
             assert!(r.errors().await.is_empty());
+            r.sim.press(0x0053);
+            assert_eq!(r.keys(1).await, vec![(k("KEY_F24"), true)]);
+            r.stop().await;
+        }
+
+        #[tokio::test]
+        async fn gesture_timing_comes_from_the_config() {
+            let mut r = rig("[profile.default.buttons]\nback = { hold = \"key:f24\" }\n\
+                         [profile.default.timing]\nhold-ms = 2000\n")
+            .await;
+            r.sim.press(0x0053);
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            assert!(r.keys.0.lock().unwrap().is_empty(), "not a hold yet");
+            r.sim.release(0x0053);
+
+            r.configure(
+                "[profile.default.buttons]\nback = { hold = \"key:f24\" }\n[profile.default.timing]\nhold-ms = 150\n",
+            )
+            .await;
             r.sim.press(0x0053);
             assert_eq!(r.keys(1).await, vec![(k("KEY_F24"), true)]);
             r.stop().await;

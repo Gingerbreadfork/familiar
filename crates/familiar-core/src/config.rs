@@ -22,6 +22,7 @@ use std::{env, fs, io};
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{BUTTONS, Binding};
+use crate::gesture::{GestureTiming, Timing};
 use crate::scroll::{Scroll, ThumbWheel, Wheels};
 use crate::settings::{DeviceSettings, wheel_mode_name};
 
@@ -47,7 +48,7 @@ pub struct Config {
     #[serde(skip)]
     pub included: Vec<PathBuf>,
     /// Every file that sets each profile entry, in load order. Keys look like
-    /// `default.buttons.back`, `default.scroll` and `default.thumb-wheel`.
+    /// `default.buttons.back`, `default.scroll`, `default.thumb-wheel` and `default.timing`.
     #[serde(skip)]
     pub profile_sources: BTreeMap<String, Vec<PathBuf>>,
 }
@@ -63,6 +64,7 @@ pub struct Profile {
     pub buttons: BTreeMap<String, Binding>,
     pub scroll: Option<Scroll>,
     pub thumb_wheel: Option<ThumbWheel>,
+    pub timing: Option<GestureTiming>,
 }
 
 /// Which focused app a profile is meant for. Read but not applied yet.
@@ -238,6 +240,9 @@ impl Config {
                 if let Some(t) = p.thumb_wheel {
                     into.thumb_wheel.get_or_insert_with(ThumbWheel::default).merge_from(&t);
                 }
+                if let Some(t) = p.timing {
+                    into.timing.get_or_insert_with(GestureTiming::default).merge_from(&t);
+                }
             }
             config.included.push(file);
         }
@@ -320,6 +325,17 @@ impl Config {
         Ok(out)
     }
 
+    /// Gesture timing of a profile, merged the same way as buttons.
+    pub fn timing(&self, profile: &str) -> Result<Timing, String> {
+        let mut out = GestureTiming::default();
+        for p in self.chain(profile)? {
+            if let Some(t) = &p.timing {
+                out.merge_from(t);
+            }
+        }
+        Ok(out.timing())
+    }
+
     /// The file a setting for `section` should be saved in: the last file that
     /// defines that section, so the saved value is the one that takes effect.
     pub fn file_for(&self, section: &str, main: &Path) -> PathBuf {
@@ -374,6 +390,9 @@ fn note_profiles(into: &mut BTreeMap<String, Vec<PathBuf>>, profiles: &BTreeMap<
         }
         if p.thumb_wheel.is_some() {
             keys.push(format!("{name}.thumb-wheel"));
+        }
+        if p.timing.is_some() {
+            keys.push(format!("{name}.timing"));
         }
         for key in keys {
             let files = into.entry(key).or_default();
@@ -944,6 +963,30 @@ wheel = \"none\"\n",
     }
 
     #[test]
+    fn timing_merges_through_includes_and_inheritance() {
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("familiar-timing-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let main = dir.join("config.toml");
+        fs::write(
+            &main,
+            "include = [\"extra.toml\"]\n[profile.default.timing]\nhold-ms = 900\ndouble-ms = 400\n\
+             [profile.slow]\ninherit = \"default\"\n",
+        )
+        .unwrap();
+        fs::write(dir.join("extra.toml"), "[profile.default.timing]\ndouble-ms = 600\n").unwrap();
+        let c = Config::load(&main).unwrap();
+        let t = c.timing("slow").unwrap();
+        assert_eq!((t.hold, t.double), (Duration::from_millis(900), Duration::from_millis(600)));
+        assert_eq!(c.profile_sources["default.timing"].len(), 2);
+        assert_eq!(Config::default().timing("default").unwrap().hold, Duration::from_millis(500));
+
+        fs::write(&main, "[profile.default.timing]\nswipe = 50\n").unwrap();
+        assert!(matches!(Config::load(&main), Err(ConfigError::Parse { .. })));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn writes_buttons_scroll_and_thumb_wheel() {
         let dir = std::env::temp_dir().join(format!("familiar-gui-writes-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -1191,6 +1234,25 @@ mod example {
         assert_eq!(c.device["B042"].dpi, Some(1600));
         assert_eq!(c.notifications.battery_low, 15);
     }
+
+    /// Each commented-out profile example must load once its `# ` is taken off.
+    #[test]
+    fn commented_profile_examples_parse() {
+        let text = include_str!("../../../packaging/config.example.toml");
+        let mut uncommented = String::new();
+        for para in text.split("\n\n") {
+            let Some(start) = para.find("# [profile.") else { continue };
+            for line in para[start..].lines() {
+                uncommented.push_str(line.strip_prefix("# ").unwrap_or(line));
+                uncommented.push('\n');
+            }
+        }
+        let c: Config = toml::from_str(&uncommented).unwrap();
+        c.check_profiles().unwrap();
+        assert_eq!(c.buttons("default").unwrap().len(), 3);
+        assert!(c.wheels("default").unwrap().scroll.smooth());
+        assert_eq!(c.timing("default").unwrap().hold, std::time::Duration::from_millis(800));
+    }
 }
 
 #[cfg(test)]
@@ -1217,5 +1279,17 @@ mod docs {
         let c: Config = toml::from_str(&doc[start..end]).unwrap();
         c.check_profiles().unwrap();
         assert_eq!(c.buttons("default").unwrap().len(), 5);
+    }
+
+    /// The timing example in docs/buttons.md must be a valid config.
+    #[test]
+    fn timing_doc_example_parses() {
+        let doc = include_str!("../../../docs/buttons.md");
+        let start = doc.find("```toml\n[profile.default.timing]").expect("a timing block") + 8;
+        let end = start + doc[start..].find("```").expect("closed");
+        let c: Config = toml::from_str(&doc[start..end]).unwrap();
+        let t = c.timing("default").unwrap();
+        assert_eq!(t.hold, std::time::Duration::from_millis(800));
+        assert_eq!(t.double, std::time::Duration::from_millis(400));
     }
 }

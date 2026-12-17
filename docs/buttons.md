@@ -56,12 +56,28 @@ Give a table instead of a single action:
 |---|---|
 | `tap` | Pressed and released |
 | `double` | Tapped twice quickly. Only when this is set does a single tap wait a moment to see whether a second follows |
-| `hold` | Held for half a second without moving; the action lasts until release |
+| `hold` | Held for half a second without moving; the action lasts until release. See [Timing](#timing) to change how long |
 | `up`, `down`, `left`, `right` | Held while moving the mouse that way, then released |
 | `up-left`, `up-right`, `down-left`, `down-right` | Setting any of these switches to eight directions |
 | `toggle` | Press once to hold the action down, press again to let go; for anyone who finds holding a button hard. Cannot be combined with the others |
 
 The pointer keeps moving while you swipe; only the direction is used.
+
+## Timing
+
+How long a press takes to become a hold, and how quickly a second tap must
+follow to make a double tap, can be changed for each profile. Both are in
+milliseconds:
+
+```toml
+[profile.default.timing]
+hold-ms = 800
+double-ms = 400
+```
+
+`hold-ms` is normally 500 and can be from 150 to 2000. `double-ms` is normally
+300 and can be from 100 to 1000. A value outside that range is treated as the
+nearest end of it.
 
 ## While the screen is locked
 

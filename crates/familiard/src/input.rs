@@ -35,6 +35,7 @@ pub enum InputMsg {
         bindings: BTreeMap<u16, Binding>,
         wheels: Wheels,
         counts: WheelCounts,
+        timing: Timing,
         worker: worker::Sender,
     },
     /// Gets the output ready and answers whether it can be used, saying why not
@@ -176,7 +177,7 @@ pub fn spawn(output: Box<dyn Output>) -> io::Result<Handle> {
     let (tx, rx) = mpsc::channel();
     let thread = thread::Builder::new()
         .name("input".into())
-        .spawn(move || Engine { output, devices: HashMap::new(), locked: false, timing: Timing::default() }.run(rx))?;
+        .spawn(move || Engine { output, devices: HashMap::new(), locked: false }.run(rx))?;
     Ok(Handle { tx, thread: Some(thread) })
 }
 
@@ -216,7 +217,6 @@ struct Engine {
     output: Box<dyn Output>,
     devices: HashMap<(PathBuf, u8), DeviceInput>,
     locked: bool,
-    timing: Timing,
 }
 
 fn trigger_name(t: Trigger) -> &'static str {
@@ -268,14 +268,14 @@ impl Engine {
                 thumb_wheel::ID => self.thumb(endpoint, &packet),
                 _ => {}
             },
-            InputMsg::Bindings { endpoint, index, bindings, wheels, counts, worker } => {
+            InputMsg::Bindings { endpoint, index, bindings, wheels, counts, timing, worker } => {
                 let key = (endpoint, index);
                 self.release_all(&key);
                 let controls = bindings
                     .into_iter()
                     .map(|(cid, binding)| {
                         let recognizer = match &binding {
-                            Binding::Gestures(g) => Some(Recognizer::new(g, self.timing)),
+                            Binding::Gestures(g) => Some(Recognizer::new(g, timing)),
                             Binding::Direct(_) => None,
                         };
                         let name = reprog::control_name(cid).unwrap_or("control");

@@ -34,6 +34,12 @@ thumb-invert = false
 # smartshift = "smartshift:toggle"
 # haptic = { tap = "key:super", up = "key:volumeup", down = "key:volumedown" }
 
+# How long a press takes to become a hold, and how quickly a second tap must
+# follow to make a double tap, in milliseconds.
+# [profile.default.timing]
+# hold-ms = 800          # 150-2000, normally 500
+# double-ms = 400        # 100-1000, normally 300
+
 # Scrolling; see docs/scrolling.md.
 # [profile.default.scroll]
 # smooth = true

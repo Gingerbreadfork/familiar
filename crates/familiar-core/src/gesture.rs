@@ -5,6 +5,8 @@
 
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+
 use crate::actions::{Direction, Gestures};
 
 #[derive(Clone, Copy, Debug)]
@@ -20,6 +22,35 @@ pub struct Timing {
 impl Default for Timing {
     fn default() -> Self {
         Timing { hold: Duration::from_millis(500), double: Duration::from_millis(300), swipe: 100 }
+    }
+}
+
+/// `[profile.<name>.timing]` in the config file, in milliseconds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct GestureTiming {
+    pub hold_ms: Option<u64>,
+    pub double_ms: Option<u64>,
+}
+
+impl GestureTiming {
+    pub fn merge_from(&mut self, o: &GestureTiming) {
+        if o.hold_ms.is_some() {
+            self.hold_ms = o.hold_ms;
+        }
+        if o.double_ms.is_some() {
+            self.double_ms = o.double_ms;
+        }
+    }
+
+    /// The timing to use, with unset values at their defaults and the rest
+    /// kept between 150 and 2000 ms for a hold and 100 and 1000 ms for a double tap.
+    pub fn timing(&self) -> Timing {
+        let d = Timing::default();
+        let ms = |v: Option<u64>, default: Duration, min: u64, max: u64| {
+            v.map_or(default, |v| Duration::from_millis(v.clamp(min, max)))
+        };
+        Timing { hold: ms(self.hold_ms, d.hold, 150, 2000), double: ms(self.double_ms, d.double, 100, 1000), ..d }
     }
 }
 
@@ -289,6 +320,31 @@ mod tests {
         assert_eq!(r.deadline(), None, "nothing is due, so the caller can sleep");
         assert_eq!(r.tick(ms(t, 600)), None);
         assert_eq!(r.release(ms(t, 700)), Some(Trigger::Swipe(Direction::Right)));
+    }
+
+    #[test]
+    fn timing_from_the_config_is_kept_in_range() {
+        let timing = |text: &str| toml::from_str::<GestureTiming>(text).unwrap().timing();
+        let ms = Duration::from_millis;
+        assert_eq!((timing("").hold, timing("").double), (ms(500), ms(300)));
+        let t = timing("hold-ms = 800\ndouble-ms = 450");
+        assert_eq!((t.hold, t.double), (ms(800), ms(450)));
+        let t = timing("hold-ms = 0\ndouble-ms = 5000");
+        assert_eq!((t.hold, t.double), (ms(150), ms(1000)));
+        assert_eq!(timing("hold-ms = 99999").hold, ms(2000));
+        assert!(toml::from_str::<GestureTiming>("hold-ms = -1").is_err());
+        assert!(toml::from_str::<GestureTiming>("swipe = 50").is_err());
+    }
+
+    #[test]
+    fn a_longer_hold_waits_longer() {
+        let timing = Timing { hold: Duration::from_millis(1200), ..Timing::default() };
+        let mut r = Recognizer::new(&gestures(true, false, true, false, false), timing);
+        let t = Instant::now();
+        r.press(t);
+        assert_eq!(r.tick(ms(t, 600)), None);
+        assert_eq!(r.deadline(), Some(ms(t, 1200)));
+        assert_eq!(r.tick(ms(t, 1200)), Some(Trigger::Hold));
     }
 
     #[test]
