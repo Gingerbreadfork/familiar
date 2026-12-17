@@ -182,7 +182,8 @@ systemd restarts it. The service starts with `graphical-session.target`.
 GNOME and KDE Plasma reach that target on their own; on a window manager or
 compositor that does not, the daemon will not start at login until the
 session starts the target (for example through uwsm), or until you run
-`systemctl --user start familiard` from its startup commands.
+`systemctl --user start familiard` from its startup commands. `familiar doctor`
+checks this.
 
 If Solaar or Logi Options+ is running it may change settings back.
 `familiar status` warns when it sees one.
@@ -227,6 +228,7 @@ familiar haptic completed         # play one
 familiar host 2                   # Easy-Switch to channel 2
 familiar host --rename laptop     # rename the current channel
 familiar undivert                 # put every control back to normal
+familiar doctor                   # check the installation and say how to fix it
 familiar diagnostics              # one file for bug reports, sent nowhere
 familiar reload                   # reread the config now
 familiar list                     # receivers and paired devices

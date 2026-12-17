@@ -1,6 +1,7 @@
 use familiar_client as daemon;
 mod diagnostics;
 mod discover;
+mod doctor;
 mod dump;
 mod events;
 
@@ -85,6 +86,8 @@ enum Command {
         /// Where to write it; defaults to familiar-diagnostics-<time>.txt here.
         output: Option<PathBuf>,
     },
+    /// Check the installation and say how to fix each problem found.
+    Doctor,
     /// Put every control, the wheel and the thumb wheel back to plain reporting,
     /// on every device found. Safe to run at any time.
     Undivert,
@@ -514,6 +517,7 @@ fn main() -> Result<()> {
         Command::Haptic { waveform, repeat, gap } => cmd_haptic(&cli, waveform.as_deref(), *repeat, *gap),
         Command::Host { channel, rename } => cmd_host(&cli, *channel, rename.as_deref()),
         Command::Undivert => cmd_undivert(&cli),
+        Command::Doctor => doctor::run(cli.json),
         Command::Diagnostics { output } => {
             let path = diagnostics::write(output.as_deref(), cli.path.as_deref(), cli.device)?;
             println!("wrote {}", path.display());

@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod config;
+pub mod conflicts;
 pub mod diversion;
 pub mod gesture;
 pub mod scroll;
