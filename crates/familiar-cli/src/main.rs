@@ -1,4 +1,5 @@
 use familiar_client as daemon;
+mod bind;
 mod check;
 mod diagnostics;
 mod discover;
@@ -44,6 +45,10 @@ enum Command {
     Status,
     /// Make familiard reread its config file.
     Reload,
+    /// Show what the buttons do, or set what one does in the config file.
+    Bind(bind::BindArgs),
+    /// Make a button normal again by removing its binding from the config file.
+    Unbind(bind::UnbindArgs),
     /// Check the config file for mistakes, loading it as familiard would.
     Check {
         /// Defaults to the file familiard reads, or the usual place when it is not running.
@@ -529,6 +534,8 @@ fn main() -> Result<()> {
     match &cli.command {
         Command::Status => cmd_status(&cli),
         Command::Reload => cmd_reload(&cli),
+        Command::Bind(args) => bind::bind(args, cli.json),
+        Command::Unbind(args) => bind::unbind(args),
         Command::Check { file } => check::run(file.clone(), cli.json),
         Command::List => cmd_list(&cli),
         Command::Dump { research } => cmd_dump(&cli, *research),

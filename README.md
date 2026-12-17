@@ -227,6 +227,10 @@ familiar haptic                   # list waveforms
 familiar haptic completed         # play one
 familiar host 2                   # Easy-Switch to channel 2
 familiar host --rename laptop     # rename the current channel
+familiar bind                     # what each button does
+familiar bind back key:alt+left   # saved to the config and applied
+familiar bind haptic tap=key:super up=key:volumeup
+familiar unbind back              # make a button normal again
 familiar undivert                 # put every control back to normal
 familiar doctor                   # check the installation and say how to fix it
 familiar diagnostics              # one file for bug reports, sent nowhere

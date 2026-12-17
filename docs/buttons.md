@@ -63,6 +63,23 @@ Give a table instead of a single action:
 
 The pointer keeps moving while you swipe; only the direction is used.
 
+## From the command line
+
+`familiar bind` changes the config file for you and has the daemon apply it
+straight away, keeping comments and the previous version as `.bak`:
+
+```sh
+familiar bind                     # what each button does
+familiar bind back key:alt+left
+familiar bind haptic tap=key:super up=key:volumeup down=key:volumedown
+familiar bind gesture 'shell:notify-send hello'
+familiar unbind back              # make it normal again
+```
+
+Gestures replace the button's whole binding, so name every gesture it should
+have. Quote an action that contains spaces. `--profile work` changes another
+profile instead of `default`.
+
 ## Timing
 
 How long a press takes to become a hold, and how quickly a second tap must
