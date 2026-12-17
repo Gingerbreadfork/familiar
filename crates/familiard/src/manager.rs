@@ -97,6 +97,8 @@ pub struct Manager {
     workers: HashMap<PathBuf, worker::Handle>,
     devices: HashMap<String, Record>,
     published: Published<ManagerState>,
+    /// Whether the config file has loaded since the daemon started.
+    loaded: bool,
     reload_pending: bool,
     input: Option<std::sync::mpsc::Sender<crate::input::InputMsg>>,
 }
@@ -130,6 +132,31 @@ fn map_variant(m: BTreeMap<String, String>) -> Variant<'static> {
     variant(m.into_iter().collect::<HashMap<String, String>>())
 }
 
+/// The notification for a config file that did not load, unless the same
+/// error was already shown. `in_use` says whether an earlier load is still applied.
+fn config_notice(previous: &str, error: &str, in_use: bool) -> Option<(String, String)> {
+    if error.is_empty() || error == previous {
+        return None;
+    }
+    let outcome = if in_use {
+        "The previous settings stay in use until the file is fixed."
+    } else {
+        "No settings are applied until the file is fixed."
+    };
+    Some(("Config file not loaded".into(), format!("{}\n{outcome}", one_line(error))))
+}
+
+/// The first and last lines of a message, which for a TOML error are where
+/// the problem is and what it is.
+fn one_line(msg: &str) -> String {
+    let mut lines = msg.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first = lines.next().unwrap_or_default();
+    match lines.next_back() {
+        Some(last) => format!("{first}: {last}"),
+        None => first.to_string(),
+    }
+}
+
 impl Manager {
     pub fn new(
         conn: Connection,
@@ -147,6 +174,7 @@ impl Manager {
             workers: HashMap::new(),
             devices: HashMap::new(),
             published,
+            loaded: false,
             reload_pending: false,
             input,
         }
@@ -160,7 +188,7 @@ impl Manager {
             Event::ConfigChanged => self.schedule_reload(),
             Event::Request(r) => self.request(r).await,
             Event::Persist { section, settings, current, reply } => {
-                let r = self.persist(&section, &settings).map(|_| current);
+                let r = self.persist(&section, &settings).await.map(|_| current);
                 let _ = reply.send(r);
             }
         }
@@ -444,11 +472,28 @@ impl Manager {
         });
     }
 
+    /// Publishes whether the config file loaded, with a notification for an
+    /// error not already shown. `None` means it loaded.
+    pub async fn config_loaded(&mut self, error: Option<String>) {
+        self.loaded |= error.is_none();
+        let error = error.unwrap_or_default();
+        let previous = std::mem::replace(&mut self.published.lock().config_error, error.clone());
+        if let Some((summary, body)) = config_notice(&previous, &error, self.loaded) {
+            let conn = self.conn.clone();
+            tokio::spawn(async move { desktop::notify(&conn, &summary, &body).await });
+        }
+        if previous != error {
+            emit_changed(&self.conn, MANAGER_PATH, MANAGER_IFACE, vec![("ConfigError", variant(error))]).await;
+        }
+    }
+
     /// Loads the config and hands it to every worker. Returns receivers that
     /// complete once each worker has applied it.
-    fn reload(&mut self, force: bool) -> Result<Vec<oneshot::Receiver<Result<(), String>>>, String> {
+    async fn reload(&mut self, force: bool) -> Result<Vec<oneshot::Receiver<Result<(), String>>>, String> {
         self.reload_pending = false;
-        let config = Config::load(&self.config_path).map_err(|e| e.to_string())?;
+        let loaded = Config::load(&self.config_path).map_err(|e| e.to_string().trim_end().to_string());
+        self.config_loaded(loaded.as_ref().err().cloned()).await;
+        let config = loaded?;
         if *self.config == config && !force {
             return Ok(Vec::new());
         }
@@ -466,10 +511,10 @@ impl Manager {
     /// Saves settings and makes them the in-memory config straight away, so a
     /// reconnect applies them even if the file watcher is not running. They go
     /// into whichever file defines the section, so the saved value takes effect.
-    fn persist(&mut self, section: &str, settings: &DeviceSettings) -> Result<(), String> {
+    async fn persist(&mut self, section: &str, settings: &DeviceSettings) -> Result<(), String> {
         let file = self.config.file_for(section, &self.config_path);
         config::persist(&file, section, settings).map_err(|e| format!("applied, but not saved: {e}"))?;
-        self.reload(false).map(|_| ())
+        self.reload(false).await.map(|_| ())
     }
 
     fn online_record(&self, key: &str) -> Result<&Record, String> {
@@ -486,7 +531,7 @@ impl Manager {
 
     async fn request(&mut self, req: Request) {
         match req {
-            Request::Reload { force, reply } => match self.reload(force) {
+            Request::Reload { force, reply } => match self.reload(force).await {
                 Ok(waits) => {
                     tokio::spawn(async move {
                         for w in waits {
@@ -592,5 +637,31 @@ impl Manager {
                 let _ = reply.send(Err(e));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_config_error_is_shown_once_until_it_changes() {
+        let bad = "/c/config.toml: unknown field `dpii`";
+        let (summary, body) = config_notice("", bad, true).unwrap();
+        assert_eq!(summary, "Config file not loaded");
+        assert_eq!(body, format!("{bad}\nThe previous settings stay in use until the file is fixed."));
+        assert_eq!(config_notice(bad, bad, true), None, "the same error again");
+        assert!(config_notice(bad, "/c/config.toml: other", true).is_some(), "a changed error");
+        assert_eq!(config_notice(bad, "", true), None, "loaded again");
+        assert!(config_notice("", bad, true).is_some(), "an error after a good load");
+        let (_, body) = config_notice("", bad, false).unwrap();
+        assert!(body.ends_with("No settings are applied until the file is fixed."), "{body}");
+    }
+
+    #[test]
+    fn toml_errors_fit_on_one_line() {
+        let e = "/c/config.toml: TOML parse error at line 2, column 7\n  |\n2 | dpi = \n  |       ^\nstring values must be quoted\n";
+        assert_eq!(one_line(e), "/c/config.toml: TOML parse error at line 2, column 7: string values must be quoted");
+        assert_eq!(one_line("reading /c: denied"), "reading /c: denied");
     }
 }

@@ -9,6 +9,7 @@
 | `Devices` | property `ao` | Every device seen since the daemon started |
 | `Conflicts` | property `as` | Other running tools that configure Logitech devices |
 | `ConfigPath` | property `s` | |
+| `ConfigError` | property `s` | Why the config file could not be loaded; empty when it loaded. Meanwhile the last settings that loaded stay in use, or none if it never loaded |
 | `Version` | property `s` | |
 | `Reload()` | method | Reread the config and apply it; returns once applied |
 

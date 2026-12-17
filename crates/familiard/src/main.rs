@@ -52,11 +52,11 @@ async fn main() -> Result<()> {
         .init();
 
     let config_path = parse_args()?;
-    let config = match Config::load(&config_path) {
-        Ok(c) => c,
+    let (config, load_error) = match Config::load(&config_path) {
+        Ok(c) => (c, None),
         Err(e) => {
             error!("{e}; starting with an empty config");
-            Config::default()
+            (Config::default(), Some(e.to_string().trim_end().to_string()))
         }
     };
 
@@ -84,6 +84,7 @@ async fn main() -> Result<()> {
     });
     let mut manager =
         Manager::new(conn.clone(), tx.clone(), config_path.clone(), config, published, Some(input.sender()));
+    manager.config_loaded(load_error).await;
 
     hotplug::watch_hidraw(tx.clone()).context("watching udev")?;
     let _watcher = hotplug::watch_config(config_path, tx.clone())

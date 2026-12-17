@@ -19,6 +19,8 @@ pub trait Manager {
     #[zbus(property)]
     fn config_path(&self) -> zbus::Result<String>;
     #[zbus(property)]
+    fn config_error(&self) -> zbus::Result<String>;
+    #[zbus(property)]
     fn version(&self) -> zbus::Result<String>;
     fn reload(&self) -> zbus::Result<()>;
 }
@@ -170,6 +172,8 @@ pub struct DeviceSnapshot {
 pub struct Snapshot {
     pub version: String,
     pub config_path: String,
+    /// Why the daemon could not load the config file; empty when it loaded.
+    pub config_error: String,
     pub conflicts: Vec<String>,
     pub devices: Vec<DeviceSnapshot>,
 }
@@ -197,6 +201,8 @@ impl Daemon {
         Ok(Snapshot {
             version: m.version().await?,
             config_path: m.config_path().await?,
+            // A daemon older than this property has none to give.
+            config_error: m.config_error().await.unwrap_or_default(),
             conflicts: m.conflicts().await?,
             devices,
         })

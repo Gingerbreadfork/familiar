@@ -1,4 +1,5 @@
 use familiar_client as daemon;
+mod check;
 mod diagnostics;
 mod discover;
 mod doctor;
@@ -42,6 +43,12 @@ enum Command {
     Status,
     /// Make familiard reread its config file.
     Reload,
+    /// Check the config file for mistakes, loading it as familiard would.
+    Check {
+        /// Defaults to the file familiard reads, or the usual place when it is not running.
+        #[arg(value_name = "PATH")]
+        file: Option<PathBuf>,
+    },
     /// List HID++ endpoints and the devices that answer on them.
     List,
     /// Describe the device: identity, features and every readable setting.
@@ -237,8 +244,15 @@ fn daemon_running() -> bool {
 
 fn cmd_status(cli: &Cli) -> Result<()> {
     let out = via_daemon(cli, async |d| {
+        if cli.json {
+            return print_json(&d.snapshot().await?);
+        }
         let m = d.manager().await?;
         println!("familiard {}  config {}", m.version().await?, m.config_path().await?);
+        let config_error = m.config_error().await.unwrap_or_default();
+        if !config_error.is_empty() {
+            println!("error: config file not loaded: {}", config_error.replace('\n', "\n  "));
+        }
         let conflicts = m.conflicts().await?;
         if !conflicts.is_empty() {
             let verb = if conflicts.len() == 1 { "is" } else { "are" };
@@ -509,6 +523,7 @@ fn main() -> Result<()> {
     match &cli.command {
         Command::Status => cmd_status(&cli),
         Command::Reload => cmd_reload(&cli),
+        Command::Check { file } => check::run(file.clone(), cli.json),
         Command::List => cmd_list(&cli),
         Command::Dump { research } => cmd_dump(&cli, *research),
         Command::Get => cmd_get(&cli),

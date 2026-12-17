@@ -4,6 +4,7 @@ import type { ConfigView, Hosts, Snapshot } from './types';
 const snapshot: Snapshot = {
 	version: '0.1.0',
 	configPath: '/home/you/.config/familiar/config.toml',
+	configError: '',
 	conflicts: [],
 	devices: [
 		{

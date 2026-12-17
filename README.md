@@ -231,6 +231,7 @@ familiar undivert                 # put every control back to normal
 familiar doctor                   # check the installation and say how to fix it
 familiar diagnostics              # one file for bug reports, sent nowhere
 familiar reload                   # reread the config now
+familiar check                    # look for mistakes in the config file
 familiar list                     # receivers and paired devices
 familiar dump                     # identity, features, every readable setting
 familiar events --divert gesture --raw-xy --thumb

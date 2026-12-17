@@ -16,6 +16,7 @@ export interface DeviceSnapshot {
 export interface Snapshot {
 	version: string;
 	configPath: string;
+	configError: string;
 	conflicts: string[];
 	devices: DeviceSnapshot[];
 }

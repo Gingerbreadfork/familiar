@@ -68,6 +68,8 @@ pub struct ManagerState {
     pub devices: Vec<OwnedObjectPath>,
     pub conflicts: Vec<String>,
     pub config_path: String,
+    /// Why the config file could not be loaded; empty when it loaded.
+    pub config_error: String,
 }
 
 pub struct ManagerIface {
@@ -92,6 +94,12 @@ impl ManagerIface {
     #[zbus(property)]
     fn config_path(&self) -> String {
         self.state.lock().config_path.clone()
+    }
+
+    /// Why the config file could not be loaded, or empty when it loaded.
+    #[zbus(property)]
+    fn config_error(&self) -> String {
+        self.state.lock().config_error.clone()
     }
 
     #[zbus(property)]
