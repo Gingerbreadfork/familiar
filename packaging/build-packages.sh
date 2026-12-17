@@ -8,6 +8,15 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 
 # The packages pick these two up from the workspace's release directory.
 cargo build --release --manifest-path "$root/Cargo.toml" -p familiard -p familiar-cli
+
+# Shell completions and the manual page, picked up from target/share.
+familiar="$root/target/release/familiar"
+mkdir -p "$root/target/share"
+"$familiar" completions bash > "$root/target/share/familiar.bash"
+"$familiar" completions zsh > "$root/target/share/_familiar"
+"$familiar" completions fish > "$root/target/share/familiar.fish"
+"$familiar" man > "$root/target/share/familiar.1"
+gzip -9nf "$root/target/share/familiar.1"
 pnpm --dir "$root/gui" install --frozen-lockfile
 
 # Installed copies only take an update that is signed with the release key.

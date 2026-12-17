@@ -5,6 +5,7 @@ mod discover;
 mod doctor;
 mod dump;
 mod events;
+mod man;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -12,7 +13,7 @@ use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail};
 use clap::builder::PossibleValuesParser;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use familiar_core::config::{Config, Identity};
 use familiar_core::settings::{self, DeviceSettings, NAMES};
 use hidpp::features::{haptic, hosts, info, reprog};
@@ -119,6 +120,11 @@ enum Command {
         #[arg(long)]
         thumb: bool,
     },
+    /// Print a completion script for a shell.
+    Completions { shell: clap_complete::Shell },
+    /// Print the manual page.
+    #[command(hide = true)]
+    Man,
 }
 
 fn parse_control(s: &str) -> Result<u16> {
@@ -553,5 +559,10 @@ fn main() -> Result<()> {
             };
             events::run(&mut sel.device, sel.events, opts)
         }
+        Command::Completions { shell } => {
+            clap_complete::generate(*shell, &mut Cli::command(), "familiar", &mut std::io::stdout());
+            Ok(())
+        }
+        Command::Man => Ok(man::render(Cli::command(), &mut std::io::stdout())?),
     }
 }

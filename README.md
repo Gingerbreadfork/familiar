@@ -237,6 +237,10 @@ familiar dump                     # identity, features, every readable setting
 familiar events --divert gesture --raw-xy --thumb
 ```
 
+Shell completions for bash, zsh and fish and a manual page come with the
+packages; `familiar completions zsh` prints a script for setups they do not
+cover, such as zsh on a source install.
+
 When `familiard` is running, `get`, `set`, `haptic` and `host` go through it.
 `--direct` talks to the device instead; the daemon will then put its own
 settings back the next time the device reconnects.

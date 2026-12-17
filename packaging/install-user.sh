@@ -19,6 +19,15 @@ fi
 cargo build --release --manifest-path "$root/Cargo.toml" -p familiard -p familiar-cli
 mkdir -p "$bin" "$units"
 install -m 755 "$root/target/release/familiard" "$root/target/release/familiar" "$bin/"
+
+# Completions for bash and fish; zsh has no directory of its own for each user.
+# man finds pages under ~/.local/share/man because ~/.local/bin is on PATH.
+man="$HOME/.local/share/man/man1"
+mkdir -p "$share/bash-completion/completions" "$share/fish/vendor_completions.d" "$man"
+"$bin/familiar" completions bash > "$share/bash-completion/completions/familiar"
+"$bin/familiar" completions fish > "$share/fish/vendor_completions.d/familiar.fish"
+"$bin/familiar" man > "$man/familiar.1"
+gzip -9nf "$man/familiar.1"
 for unit in familiard.service familiar-haptic@.service; do
     sed -e "s|/usr/bin/familiard|$bin/familiard|" -e "s|/usr/bin/familiar|$bin/familiar|" \
         "$root/packaging/systemd/$unit" > "$units/$unit"

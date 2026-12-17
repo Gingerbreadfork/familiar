@@ -64,6 +64,10 @@
           "/usr/lib/systemd/user/familiard.service": "../../packaging/systemd/familiard.service",
           "/usr/lib/systemd/user/familiar-haptic@.service": "../../packaging/systemd/familiar-haptic@.service",
           "/usr/share/doc/familiar/config.example.toml": "../../packaging/config.example.toml",
+          "/usr/share/bash-completion/completions/familiar": "../../target/share/familiar.bash",
+          "/usr/share/zsh/vendor-completions/_familiar": "../../target/share/_familiar",
+          "/usr/share/fish/vendor_completions.d/familiar.fish": "../../target/share/familiar.fish",
+          "/usr/share/man/man1/familiar.1.gz": "../../target/share/familiar.1.gz",
           "/usr/share/doc/familiar/copyright": "../../LICENSE"
         },
         "postInstallScript": "../../packaging/package/after-install.sh",
@@ -81,6 +85,10 @@
           "/usr/lib/systemd/user/familiard.service": "../../packaging/systemd/familiard.service",
           "/usr/lib/systemd/user/familiar-haptic@.service": "../../packaging/systemd/familiar-haptic@.service",
           "/usr/share/doc/familiar/config.example.toml": "../../packaging/config.example.toml",
+          "/usr/share/bash-completion/completions/familiar": "../../target/share/familiar.bash",
+          "/usr/share/zsh/site-functions/_familiar": "../../target/share/_familiar",
+          "/usr/share/fish/vendor_completions.d/familiar.fish": "../../target/share/familiar.fish",
+          "/usr/share/man/man1/familiar.1.gz": "../../target/share/familiar.1.gz",
           "/usr/share/licenses/familiar/LICENSE": "../../LICENSE"
         },
         "postInstallScript": "../../packaging/package/after-install.sh",
