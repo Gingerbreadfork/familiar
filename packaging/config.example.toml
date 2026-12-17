@@ -49,3 +49,4 @@ thumb-invert = false
 [notifications]
 battery-low = 15       # percent; 0 turns the warning off
 battery-full = true
+# battery-low-haptic = "angry-alert"   # also buzz the mouse at battery-low; any `familiar haptic` waveform

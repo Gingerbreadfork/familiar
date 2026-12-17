@@ -157,6 +157,13 @@ fn one_line(msg: &str) -> String {
     }
 }
 
+/// Whether a battery reading has just dropped to the `low` percentage.
+fn crossed_low(previous: Option<battery::Status>, status: &battery::Status, low: u8) -> bool {
+    let Some(pct) = status.percent else { return false };
+    let was = previous.and_then(|p| p.percent).unwrap_or(100);
+    low > 0 && !status.is_charging() && pct <= low && was > low
+}
+
 impl Manager {
     pub fn new(
         conn: Connection,
@@ -430,11 +437,21 @@ impl Manager {
         let name = r.identity.name.clone();
         let n = &self.config.notifications;
         let mut notice = None;
-        if let Some(pct) = status.percent {
-            let was = previous.and_then(|p| p.percent).unwrap_or(100);
-            if n.battery_low > 0 && !status.is_charging() && pct <= n.battery_low && was > n.battery_low {
-                notice = Some((format!("{name} battery low"), format!("{pct}% remaining")));
-            }
+        let low = crossed_low(previous, &status, n.battery_low);
+        if low {
+            notice = Some((format!("{name} battery low"), format!("{}% remaining", status.percent.unwrap_or(0))));
+        }
+        if low
+            && let Some(waveform) = n.battery_low_haptic
+            && let Some(h) = self.workers.get(&r.endpoint)
+        {
+            let (reply, rx) = oneshot::channel();
+            h.send(Command::PlayHaptic { index: r.index, waveform, reply });
+            tokio::spawn(async move {
+                if let Ok(Err(e)) = rx.await {
+                    warn!("low battery haptic not played: {e}");
+                }
+            });
         }
         let full = matches!(status.charging, battery::Charging::Full);
         let was_full = previous.is_some_and(|p| matches!(p.charging, battery::Charging::Full));
@@ -663,5 +680,24 @@ mod tests {
         let e = "/c/config.toml: TOML parse error at line 2, column 7\n  |\n2 | dpi = \n  |       ^\nstring values must be quoted\n";
         assert_eq!(one_line(e), "/c/config.toml: TOML parse error at line 2, column 7: string values must be quoted");
         assert_eq!(one_line("reading /c: denied"), "reading /c: denied");
+    }
+
+    #[test]
+    fn low_battery_is_noticed_once_on_the_way_down() {
+        let at = |percent: u8, charging| battery::Status {
+            percent: Some(percent),
+            level: battery::Level::Good,
+            charging,
+            external_power: false,
+        };
+        let down = battery::Charging::Discharging;
+        assert!(crossed_low(None, &at(10, down), 15), "first reading already low");
+        assert!(crossed_low(Some(at(16, down)), &at(15, down), 15));
+        assert!(!crossed_low(Some(at(15, down)), &at(14, down), 15), "already below");
+        assert!(!crossed_low(Some(at(40, down)), &at(30, down), 15));
+        assert!(!crossed_low(Some(at(16, down)), &at(10, battery::Charging::Recharging), 15), "charging");
+        assert!(!crossed_low(Some(at(16, down)), &at(10, down), 0), "turned off");
+        let unknown = battery::Status { percent: None, ..at(0, down) };
+        assert!(!crossed_low(Some(at(16, down)), &unknown, 15));
     }
 }

@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
+use hidpp::features::haptic::Waveform;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::{Action, BUTTONS, Binding};
@@ -94,6 +95,8 @@ struct Fragment {
 struct PartialNotifications {
     battery_low: Option<u8>,
     battery_full: Option<bool>,
+    #[serde(default, deserialize_with = "waveform_name::deserialize")]
+    battery_low_haptic: Option<Waveform>,
 }
 
 /// The short host name used for `{hostname}` in includes.
@@ -134,11 +137,33 @@ pub struct Notifications {
     pub battery_low: u8,
     /// Notify when charging completes.
     pub battery_full: bool,
+    /// Also play this waveform on the mouse when the battery drops to `battery_low`.
+    #[serde(with = "waveform_name", skip_serializing_if = "Option::is_none")]
+    pub battery_low_haptic: Option<Waveform>,
 }
 
 impl Default for Notifications {
     fn default() -> Self {
-        Notifications { battery_low: 15, battery_full: true }
+        Notifications { battery_low: 15, battery_full: true, battery_low_haptic: None }
+    }
+}
+
+/// A waveform written by its name, as in `haptic:` actions.
+mod waveform_name {
+    use hidpp::features::haptic::Waveform;
+    use serde::de::Error;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(w: &Option<Waveform>, s: S) -> Result<S::Ok, S::Error> {
+        w.map(Waveform::name).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Waveform>, D::Error> {
+        let Some(name) = Option::<String>::deserialize(d)? else { return Ok(None) };
+        Waveform::from_name(&name).map(Some).ok_or_else(|| {
+            let names: Vec<&str> = Waveform::ALL.iter().map(|w| w.name()).collect();
+            D::Error::custom(format!("unknown waveform {name:?}; waveforms are {}", names.join(", ")))
+        })
     }
 }
 
@@ -223,6 +248,9 @@ impl Config {
             }
             if let Some(v) = frag.notifications.battery_full {
                 config.notifications.battery_full = v;
+            }
+            if let Some(v) = frag.notifications.battery_low_haptic {
+                config.notifications.battery_low_haptic = Some(v);
             }
             note_profiles(&mut profile_sources, &frag.profile, &file);
             for (name, p) in frag.profile {
@@ -1160,6 +1188,23 @@ wheel = \"none\"\n",
         assert!(matches!(Config::load(&path), Err(ConfigError::Shape { .. })));
         fs::write(&path, "version = 1\n").unwrap();
         assert_eq!(Config::load(&path).unwrap().version, 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn low_battery_haptic_is_a_known_waveform() {
+        let dir = std::env::temp_dir().join(format!("familiar-low-haptic-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        assert_eq!(Config::default().notifications.battery_low_haptic, None);
+        fs::write(&path, "include = [\"extra.toml\"]\n").unwrap();
+        fs::write(dir.join("extra.toml"), "[notifications]\nbattery-low-haptic = \"knock\"\n").unwrap();
+        assert_eq!(Config::load(&path).unwrap().notifications.battery_low_haptic, Some(Waveform::Knock));
+        fs::write(&path, "[notifications]\nbattery-low-haptic = \"happy-alert\"\n").unwrap();
+        assert_eq!(Config::load(&path).unwrap().notifications.battery_low_haptic, Some(Waveform::HappyAlert));
+        fs::write(&path, "[notifications]\nbattery-low-haptic = \"buzz\"\n").unwrap();
+        let err = Config::load(&path).unwrap_err().to_string();
+        assert!(err.contains("unknown waveform \"buzz\""), "{err}");
         fs::remove_dir_all(&dir).unwrap();
     }
 
