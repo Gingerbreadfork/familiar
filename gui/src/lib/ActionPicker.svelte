@@ -14,9 +14,11 @@
 		holdable?: boolean;
 		/** Shown until an action is chosen, where "Nothing" is a choice to make and not the starting point. */
 		placeholder?: string;
+		/** The trigger is never held down, so actions that last while it is are not offered. */
+		momentary?: boolean;
 	}
 
-	let { value, label, onchange, holdable = false, placeholder }: Props = $props();
+	let { value, label, onchange, holdable = false, placeholder, momentary = false }: Props = $props();
 
 	const id = $props.id();
 	// The string alone, so a refresh that leaves it unchanged keeps local edits.
@@ -29,6 +31,8 @@
 	let unset = $derived(placeholder !== undefined && current === null);
 	/** True just after choosing a keyboard shortcut, so the keys can be pressed straight away. */
 	let fresh = $state(false);
+	// One already set stays listed, so the choice shown is the one in use.
+	let kinds = $derived(momentary ? KINDS.filter((k) => k.id !== 'dpi-shift' || kind === 'dpi-shift') : KINDS);
 
 	const DEFAULTS: Partial<Record<Kind, string>> = {
 		media: 'volumeup',
@@ -73,7 +77,7 @@
 		{#if unset}
 			<option value="" disabled hidden>{placeholder}</option>
 		{/if}
-		{#each KINDS as k (k.id)}
+		{#each kinds as k (k.id)}
 			<option value={k.id}>{k.label}</option>
 		{/each}
 	</select>

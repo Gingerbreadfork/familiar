@@ -21,7 +21,7 @@ use std::{env, fs, io};
 
 use serde::{Deserialize, Serialize};
 
-use crate::actions::{BUTTONS, Binding};
+use crate::actions::{Action, BUTTONS, Binding};
 use crate::gesture::{GestureTiming, Timing};
 use crate::scroll::{Scroll, ThumbWheel, Wheels};
 use crate::settings::{DeviceSettings, wheel_mode_name};
@@ -281,6 +281,11 @@ impl Config {
                 {
                     return Err(format!("profile {name:?}, button {button:?}: {why}"));
                 }
+            }
+            if let Some(Action::DpiShift(_)) = p.thumb_wheel.as_ref().and_then(|t| t.tap.as_ref()) {
+                return Err(format!(
+                    "profile {name:?}, thumb wheel tap: dpi-shift needs a button that is held; use dpi or dpi-cycle"
+                ));
             }
             self.buttons(name).map_err(|e| format!("profile {name:?}: {e}"))?;
         }
@@ -983,6 +988,19 @@ wheel = \"none\"\n",
 
         fs::write(&main, "[profile.default.timing]\nswipe = 50\n").unwrap();
         assert!(matches!(Config::load(&main), Err(ConfigError::Parse { .. })));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_thumb_wheel_tap_cannot_be_held() {
+        let dir = std::env::temp_dir().join(format!("familiar-thumb-tap-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        fs::write(&path, "[profile.default.thumb-wheel]\ntap = \"dpi-shift:400\"\n").unwrap();
+        let err = Config::load(&path).unwrap_err();
+        assert!(matches!(err, ConfigError::Shape { .. }) && err.to_string().contains("dpi-shift"), "{err}");
+        fs::write(&path, "[profile.default.thumb-wheel]\ntap = \"dpi-cycle:800,1600\"\n").unwrap();
+        assert!(Config::load(&path).is_ok());
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -39,6 +39,8 @@ Setting any `thumb-wheel` option takes over the thumb wheel:
 | `none` | Nothing |
 
 `tap` runs an action when you touch the thumb wheel briefly without turning it.
+It takes any action from [buttons](buttons.md) except `dpi-shift`, which needs a
+button that is held down.
 
 ## Direction
 

@@ -86,10 +86,12 @@ pub enum Command {
 }
 
 /// Actions the input engine hands back to the device's worker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeviceAction {
     Haptic(haptic::Waveform),
     Dpi(u16),
+    /// Step to the DPI after the current one in this list.
+    DpiCycle(Vec<u16>),
     /// Use this DPI until called again with `None`, which restores the previous one.
     DpiShift(Option<u16>),
     SmartShiftToggle,
@@ -290,6 +292,12 @@ fn undivert(index: u8, dev: &mut Device) {
         Ok(_) => {}
         Err(e) => warn!(index, "could not clear diversion: {e}"),
     }
+}
+
+/// The DPI after `current` in `list`, or the first when `current` is not in it.
+fn next_dpi(list: &[u16], current: u16) -> Option<u16> {
+    let at = list.iter().position(|&v| v == current);
+    list.get(at.map_or(0, |i| (i + 1) % list.len())).copied()
 }
 
 /// Asks the input engine to get its output ready. Returns why it cannot be
@@ -655,10 +663,17 @@ impl Worker {
         }
     }
 
-    fn device_action(&mut self, index: u8, action: DeviceAction) -> Result<(), String> {
-        self.with_slot(index, |s| match action {
+    fn device_action(&mut self, index: u8, action: &DeviceAction) -> Result<(), String> {
+        self.with_slot(index, |s| match *action {
             DeviceAction::Haptic(w) => haptic::play(&mut s.device, w),
             DeviceAction::Dpi(v) => dpi::set(&mut s.device, 0, v),
+            DeviceAction::DpiCycle(ref list) => {
+                let current = dpi::get(&mut s.device, 0)?.current;
+                match next_dpi(list, current) {
+                    Some(v) => dpi::set(&mut s.device, 0, v),
+                    None => Ok(()),
+                }
+            }
             DeviceAction::DpiShift(Some(v)) => {
                 if s.dpi_before_shift.is_none() {
                     s.dpi_before_shift = Some(dpi::get(&mut s.device, 0)?.current);
@@ -791,10 +806,15 @@ impl Worker {
                     self.connect(index, Some(0), Some(Instant::now()));
                 }
             }
-            Command::Device { index, action } => match self.device_action(index, action) {
+            Command::Device { index, action } => match self.device_action(index, &action) {
                 Err(e) => warn!(index, ?action, "button action failed: {e}"),
                 // These change a setting that clients show.
-                Ok(()) if matches!(action, DeviceAction::Dpi(_) | DeviceAction::SmartShiftToggle) => {
+                Ok(())
+                    if matches!(
+                        action,
+                        DeviceAction::Dpi(_) | DeviceAction::DpiCycle(_) | DeviceAction::SmartShiftToggle
+                    ) =>
+                {
                     self.report_settings(index)
                 }
                 Ok(()) => {}
@@ -1048,6 +1068,14 @@ mod tests {
         tokio::task::spawn_blocking(move || h.stop()).await.unwrap();
     }
 
+    #[test]
+    fn dpi_cycle_goes_to_the_value_after_the_current_one() {
+        assert_eq!(next_dpi(&[800, 1600, 3200], 1600), Some(3200));
+        assert_eq!(next_dpi(&[800, 1600, 3200], 3200), Some(800));
+        assert_eq!(next_dpi(&[800, 1600, 3200], 1000), Some(800));
+        assert_eq!(next_dpi(&[], 1000), None);
+    }
+
     mod buttons {
         use super::*;
         use crate::input::{self, InputMsg, key_code, testing::Recorder};
@@ -1223,6 +1251,34 @@ mod tests {
             .await;
             r.sim.press(0x0053);
             assert_eq!(r.keys(1).await, vec![(k("KEY_F24"), true)]);
+            r.stop().await;
+        }
+
+        #[tokio::test]
+        async fn dpi_cycle_steps_on_from_the_current_dpi() {
+            let text = "[profile.default.buttons]\nback = \"dpi-cycle:800,1000,1600\"\n";
+            let mut r = rig(text).await;
+            assert_eq!(r.sim.state().dpi, DEFAULT_DPI);
+            r.sim.press(0x0053);
+            r.sim.release(0x0053);
+            assert_eq!(r.dpi().await, Some(1600));
+            r.sim.press(0x0053);
+            r.sim.release(0x0053);
+            assert_eq!(r.dpi().await, Some(800));
+            r.configure(text).await;
+            r.sim.press(0x0053);
+            assert_eq!(r.dpi().await, Some(1000), "a reload does not start the cycle again");
+            r.stop().await;
+        }
+
+        #[tokio::test]
+        async fn thumb_wheel_tap_cycles_the_dpi() {
+            let mut r = rig("[profile.default.thumb-wheel]\ntap = \"dpi-cycle:800,1600\"\n").await;
+            for want in [800, 1600, 800] {
+                r.sim.thumb_wheel(0, 0, true);
+                r.sim.thumb_wheel(0, 0, false);
+                assert_eq!(r.dpi().await, Some(want));
+            }
             r.stop().await;
         }
 

@@ -65,6 +65,7 @@
 			<p class="hint">A light touch on the wheel without turning it.</p>
 			<ActionPicker
 				label="Tap the thumb wheel"
+				momentary
 				value={thumb.tap}
 				onchange={(a) => save({ ...thumb, tap: a === 'none' ? null : a })}
 			/>

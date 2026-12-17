@@ -192,7 +192,6 @@ struct Control {
     binding: Binding,
     recognizer: Option<Recognizer>,
     held: Option<Held>,
-    cycle: usize,
 }
 
 struct DeviceInput {
@@ -279,7 +278,7 @@ impl Engine {
                             Binding::Direct(_) => None,
                         };
                         let name = reprog::control_name(cid).unwrap_or("control");
-                        (cid, Control { name, binding, recognizer, held: None, cycle: 0 })
+                        (cid, Control { name, binding, recognizer, held: None })
                     })
                     .collect();
                 self.devices.insert(
@@ -504,7 +503,9 @@ impl Engine {
             Action::Dpi(v) => worker.device(key.1, DeviceAction::Dpi(*v)),
             Action::SmartShiftToggle => worker.device(key.1, DeviceAction::SmartShiftToggle),
             Action::Host(n) => worker.device(key.1, DeviceAction::Host(*n)),
-            Action::DpiCycle(_) | Action::DpiShift(_) | Action::None => {}
+            Action::DpiCycle(list) => worker.device(key.1, DeviceAction::DpiCycle(list.clone())),
+            // The config refuses dpi-shift here, since a tap is never held.
+            Action::DpiShift(_) | Action::None => {}
         }
     }
 
@@ -622,11 +623,7 @@ impl Engine {
                 }
             }
             Action::Shell(cmd) => run_shell(cmd, c.name, gesture),
-            Action::DpiCycle(list) => {
-                let dpi = list[c.cycle % list.len()];
-                c.cycle += 1;
-                d.worker.device(key.1, DeviceAction::Dpi(dpi));
-            }
+            Action::DpiCycle(list) => d.worker.device(key.1, DeviceAction::DpiCycle(list.clone())),
             Action::DpiShift(dpi) => {
                 d.worker.device(key.1, DeviceAction::DpiShift(Some(*dpi)));
                 c.held = Some(Held::DpiShift);

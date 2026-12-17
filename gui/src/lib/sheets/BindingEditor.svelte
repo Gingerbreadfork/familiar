@@ -134,6 +134,7 @@
 				<ActionPicker
 					label={g.label}
 					holdable={g.key === 'hold'}
+					momentary={g.key !== 'hold'}
 					value={gestures[g.key] ?? null}
 					onchange={(a) => setGesture(g.key, a)}
 				/>
@@ -144,7 +145,7 @@
 			{#each DIAGONALS as g (g.key)}
 				<div class="row">
 					<span class="gesture">{g.label}</span>
-					<ActionPicker label={g.label} value={gestures[g.key] ?? null} onchange={(a) => setGesture(g.key, a)} />
+					<ActionPicker label={g.label} momentary value={gestures[g.key] ?? null} onchange={(a) => setGesture(g.key, a)} />
 				</div>
 			{/each}
 		{/if}

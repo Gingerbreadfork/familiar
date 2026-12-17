@@ -36,7 +36,7 @@ normal behaviour.
 | `shell:command` | Runs the command with `sh -c`; `FAMILIAR_CONTROL` and `FAMILIAR_GESTURE` say what triggered it. Under the systemd service it is started with `systemd-run` as a unit of its own, so it can use the network, which the daemon cannot, and it keeps running when the daemon restarts |
 | `haptic:completed` | Plays a waveform; `familiar haptic` lists them |
 | `dpi:1600` | Sets the DPI |
-| `dpi-cycle:800,1600,3200` | Steps through DPI values |
+| `dpi-cycle:800,1600,3200` | Steps to the next DPI in the list after the current one, or to the first when the current DPI is not in it |
 | `dpi-shift:400` | Uses this DPI while the button is held, for precise work |
 | `smartshift:toggle` | Switches the wheel between ratchet and free spin |
 | `host:2` | Easy-Switch to channel 2 |
