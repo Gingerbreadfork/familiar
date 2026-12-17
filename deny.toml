@@ -1,0 +1,20 @@
+# Dependency checks run by `cargo deny check` in CI. Advisories use the
+# defaults: a known vulnerability or unmaintained crate fails the check.
+
+[licenses]
+# Every licence the dependency tree uses, and no more.
+allow = [
+    "Apache-2.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[bans]
+multiple-versions = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

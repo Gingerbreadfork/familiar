@@ -29,6 +29,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.89
       - run: cargo check --workspace --all-targets --locked
 
+  # Advisories, licences and sources of the workspace's dependencies, see deny.toml.
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
   windows:
     runs-on: windows-latest
     steps:
