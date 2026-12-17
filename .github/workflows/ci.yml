@@ -20,6 +20,15 @@ jobs:
       - name: Idle resource budget
         run: scripts/resource-budget.sh target/release/familiard
 
+  # The oldest Rust that rust-version in Cargo.toml promises.
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev
+      - uses: dtolnay/rust-toolchain@1.89
+      - run: cargo check --workspace --all-targets --locked
+
   windows:
     runs-on: windows-latest
     steps:
