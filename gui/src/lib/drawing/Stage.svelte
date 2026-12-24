@@ -70,7 +70,7 @@
 			<figure
 				class="figure"
 				bind:clientWidth={figureWidth}
-				style:aspect-ratio={`${space.w} / ${space.h}`}
+				style:--ratio={space.w / space.h}
 				in:turn={{ delay: 220 }}
 				out:turn={{ out: true }}
 			>
@@ -116,17 +116,19 @@
 	.bench {
 		position: relative;
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		place-items: center;
 		min-height: 0;
+		container-type: size;
 	}
 
+	/* As large as fits the bench either way, keeping the drawing's shape so the tag lines up. */
 	.figure {
 		grid-area: 1 / 1;
 		position: relative;
 		margin: 0;
-		height: 100%;
-		max-height: 100%;
-		max-width: 100%;
+		width: min(100cqw, 100cqh * var(--ratio));
+		aspect-ratio: var(--ratio);
 		backface-visibility: hidden;
 	}
 
