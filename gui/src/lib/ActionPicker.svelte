@@ -39,6 +39,8 @@
 	let unset = $derived((placeholder !== undefined || list !== null) && current === null);
 	/** True just after choosing a keyboard shortcut, so the keys can be pressed straight away. */
 	let fresh = $state(false);
+	/** Whether the list was last used with the pointer and not the keyboard. */
+	let byPointer = false;
 	// One already set stays listed, so the choice shown is the one in use.
 	let kinds = $derived(
 		KINDS.filter((k) => !(momentary && k.id === 'dpi-shift') && !(needed && k.id === 'none') || k.id === kind)
@@ -76,7 +78,8 @@
 		unset = false;
 		kind = k;
 		arg = DEFAULTS[k] ?? '';
-		fresh = k === 'key';
+		// Keys pressed to move through the list must not be taken as the shortcut.
+		fresh = k === 'key' && byPointer;
 		if (k !== 'key') emit(k, arg);
 	}
 </script>
@@ -92,7 +95,13 @@
 {:else}
 	<div class="picker">
 		<label class="sr" id={`${id}-label`} for={id}>{label}</label>
-		<select {id} value={unset ? '' : kind} onchange={(e) => pickKind(e.currentTarget.value as Kind)}>
+		<select
+			{id}
+			value={unset ? '' : kind}
+			onpointerdown={() => (byPointer = true)}
+			onkeydown={() => (byPointer = false)}
+			onchange={(e) => pickKind(e.currentTarget.value as Kind)}
+		>
 			{#if unset}
 				<option value="" disabled hidden>{placeholder ?? 'Choose an action'}</option>
 			{/if}
