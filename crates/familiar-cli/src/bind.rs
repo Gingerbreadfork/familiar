@@ -190,10 +190,12 @@ fn list(path: &Path, profile: &str) -> Result<Vec<Row>> {
 enum Saved {
     Bound { line: String, new_profile: bool },
     Unbound,
+    /// The profile's own binding is gone, so the one from the named profile applies.
+    Inherited(String),
     AlreadyNormal,
 }
 
-/// Writes one button of `profile` in the file at `path`; `None` makes it normal.
+/// Writes one button of `profile` in the file at `path`; `None` removes its binding.
 fn save(path: &Path, profile: &str, button: &str, binding: Option<&Binding>) -> Result<Saved> {
     let config = load(path)?;
     let saved = match binding {
@@ -207,7 +209,13 @@ fn save(path: &Path, profile: &str, button: &str, binding: Option<&Binding>) -> 
                 "profile {profile:?} inherits {button} from {from:?}, so it was not changed; \
                  to change it there: familiar unbind {button} --profile {from}"
             ),
-            Some(_) => Saved::Unbound,
+            Some(_) => {
+                let parent = config.profile.get(profile).and_then(|p| p.inherit.as_deref());
+                match parent.and_then(|p| bound_in(&config, p, button)) {
+                    Some(from) => Saved::Inherited(from),
+                    None => Saved::Unbound,
+                }
+            }
         },
     };
     config::persist_button(path, profile, button, binding)
@@ -262,7 +270,10 @@ fn change(profile: &str, button: &str, binding: Option<&Binding>) -> Result<()> 
     crate::runtime()?.block_on(async {
         let running = familiar_client::connect().await;
         let path = config_path(running.as_ref()).await?;
-        match save(&path, profile, button, binding)? {
+        let saved = save(&path, profile, button, binding)?;
+        // An inherited binding that takes over can fail to apply like a new one.
+        let applies = !matches!(saved, Saved::Unbound);
+        match saved {
             Saved::Bound { line, new_profile } => {
                 if new_profile {
                     eprintln!(
@@ -273,6 +284,7 @@ fn change(profile: &str, button: &str, binding: Option<&Binding>) -> Result<()> 
                 println!("{line}");
             }
             Saved::Unbound => println!("{button} is normal again"),
+            Saved::Inherited(from) => println!("{button} now comes from profile {from:?}"),
             Saved::AlreadyNormal => {
                 println!("{button} is already normal");
                 return Ok(());
@@ -284,7 +296,7 @@ fn change(profile: &str, button: &str, binding: Option<&Binding>) -> Result<()> 
         };
         let reload = async { d.manager().await?.reload().await.map_err(familiar_client::clean) };
         reload.await.map_err(|e| anyhow!("saved, but the mouse was not updated: {e:#}"))?;
-        if binding.is_some() {
+        if applies {
             for e in not_applied(&d, button).await {
                 eprintln!("not applied: {e}");
             }
@@ -501,6 +513,31 @@ mod tests {
         let e = save(&path, "default", "back", None).unwrap_err().to_string();
         assert!(e.contains("inherits back from \"base\"") && e.contains("--profile base"), "{e}");
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+
+    #[test]
+    fn removes_an_override_of_an_inherited_binding() {
+        let dir = Dir::new("override");
+        let path = dir.file(
+            "[profile.default.buttons]\nback = \"key:alt+left\"\n\n\
+             [profile.work]\ninherit = \"default\"\n\n[profile.work.buttons]\nback = \"key:f5\"\n",
+        );
+        assert_eq!(save(&path, "work", "back", None).unwrap(), Saved::Inherited("default".into()));
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.buttons("work").unwrap()["back"], direct("key:alt+left"));
+        assert!(save(&path, "work", "back", None).unwrap_err().to_string().contains("inherits back from"));
+    }
+
+    #[test]
+    fn an_override_gives_way_to_the_nearest_profile_that_binds_the_button() {
+        let dir = Dir::new("override-deep");
+        let path = dir.file(
+            "[profile.base.buttons]\nback = \"key:alt+left\"\n\n[profile.mid]\ninherit = \"base\"\n\n\
+             [profile.work]\ninherit = \"mid\"\n\n[profile.work.buttons]\nback = \"key:f5\"\n\n\
+             [profile.play]\ninherit = \"default\"\n\n[profile.play.buttons]\nback = \"key:f6\"\n",
+        );
+        assert_eq!(save(&path, "work", "back", None).unwrap(), Saved::Inherited("base".into()));
+        assert_eq!(save(&path, "play", "back", None).unwrap(), Saved::Unbound, "default binds nothing");
     }
 
     #[test]

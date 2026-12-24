@@ -48,7 +48,8 @@ enum Command {
     Reload,
     /// Show what the buttons do, or set what one does in the config file.
     Bind(bind::BindArgs),
-    /// Make a button normal again by removing its binding from the config file.
+    /// Remove a button's binding from the config file, so it is normal again
+    /// or follows the profile it inherits from.
     Unbind(bind::UnbindArgs),
     /// Show which profile familiard applies, or pin one by name.
     Profile {

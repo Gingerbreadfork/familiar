@@ -706,7 +706,8 @@ fn profile_files(config: &Config, main: &Path, key: &str, fallback: Option<PathB
 
 /// Sets one button in `[profile.<profile>.buttons]`, in the file where it
 /// takes effect. A button no file sets yet goes in the last file that holds
-/// the profile's buttons. With `None` it is removed from every file that sets it.
+/// the profile's buttons. With `None` it is removed from every file that sets
+/// it, which leaves an inherited binding in charge when there is one.
 pub fn persist_button(path: &Path, profile: &str, button: &str, binding: Option<&Binding>) -> Result<(), ConfigError> {
     let host = hostname();
     let config = Config::load_with_host(path, &host)?;
@@ -721,7 +722,8 @@ pub fn persist_button(path: &Path, profile: &str, button: &str, binding: Option<
             }),
         )],
         None => {
-            if let Some(parent) = config.inherited_from(profile, |p| p.buttons.contains_key(button)) {
+            let own = config.profile.get(profile).is_some_and(|p| p.buttons.contains_key(button));
+            if !own && let Some(parent) = config.inherited_from(profile, |p| p.buttons.contains_key(button)) {
                 let msg = format!("profile {profile:?} inherits {button:?} from {parent:?}; change it there");
                 return Err(shape(path, msg));
             }
@@ -763,13 +765,14 @@ pub fn persist_scroll(path: &Path, profile: &str, scroll: &Scroll) -> Result<(),
 
 /// Writes `[profile.<profile>.thumb-wheel]` in the file where it takes
 /// effect. `None` removes it from every file, which gives the thumb wheel back
-/// to the system.
+/// to the system or to the profile it inherits from.
 pub fn persist_thumb_wheel(path: &Path, profile: &str, thumb: Option<&ThumbWheel>) -> Result<(), ConfigError> {
     let host = hostname();
     let config = Config::load_with_host(path, &host)?;
     let (target, files) = profile_files(&config, path, &format!("{profile}.thumb-wheel"), None);
     let Some(thumb) = thumb else {
-        if let Some(parent) = config.inherited_from(profile, |p| p.thumb_wheel.is_some()) {
+        let own = config.profile.get(profile).is_some_and(|p| p.thumb_wheel.is_some());
+        if !own && let Some(parent) = config.inherited_from(profile, |p| p.thumb_wheel.is_some()) {
             let msg = format!("profile {profile:?} inherits its thumb wheel from {parent:?}; change it there");
             return Err(shape(path, msg));
         }
@@ -1199,6 +1202,21 @@ wheel = \"none\"\n",
         assert!(Config::load(&main).unwrap().wheels("default").unwrap().scroll.smooth());
         let err = persist_button(&main, "default", "forward", None).unwrap_err();
         assert!(err.to_string().contains("inherits"), "{err}");
+
+        let own: Binding = Binding::Direct("key:f5".parse().unwrap());
+        persist_button(&main, "default", "forward", Some(&own)).unwrap();
+        persist_button(&main, "default", "forward", None).expect("an override of an inherited button can go");
+        let back = Config::load(&main).unwrap().buttons("default").unwrap()["forward"].clone();
+        assert_eq!(back, Binding::Direct(Action::None), "the inherited binding is in charge again");
+
+        let tap = ThumbWheel { tap: Some("key:f5".parse().unwrap()), ..Default::default() };
+        fs::write(&extra, "[profile.work.thumb-wheel]\nmode = \"volume\"\n").unwrap();
+        let err = persist_thumb_wheel(&main, "default", None).unwrap_err();
+        assert!(err.to_string().contains("inherits"), "{err}");
+        persist_thumb_wheel(&main, "default", Some(&tap)).unwrap();
+        persist_thumb_wheel(&main, "default", None).expect("an override of an inherited thumb wheel can go");
+        let thumb = Config::load(&main).unwrap().wheels("default").unwrap().thumb.unwrap();
+        assert_eq!((thumb.mode(), thumb.tap), (crate::scroll::ThumbMode::Volume, None));
         fs::remove_dir_all(&dir).unwrap();
     }
 
