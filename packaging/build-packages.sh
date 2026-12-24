@@ -24,6 +24,11 @@ if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
     pnpm --dir "$root/gui" tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
 else
     echo "TAURI_SIGNING_PRIVATE_KEY is not set: these packages cannot be offered as updates" >&2
+    # A release nobody is offered is a mistake; a build by hand may go without.
+    if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
+        echo "refusing to build a tagged release unsigned" >&2
+        exit 1
+    fi
     pnpm --dir "$root/gui" tauri build
 fi
 
