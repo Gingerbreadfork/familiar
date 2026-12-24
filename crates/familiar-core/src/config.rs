@@ -310,7 +310,7 @@ impl Config {
                 return Err(format!("profile {name:?}: unknown button {b:?}; buttons are {}", BUTTONS.join(", ")));
             }
             if let Some(parent) = &p.inherit
-                && !self.profile.contains_key(parent)
+                && !self.has_profile(parent)
             {
                 return Err(format!("profile {name:?} inherits from {parent:?}, which does not exist"));
             }
@@ -986,6 +986,9 @@ wheel = \"none\"\n",
         assert!(matches!(Config::load(&path), Err(ConfigError::Shape { .. })));
         fs::write(&path, "[profile.a]\ninherit = \"missing\"\n").unwrap();
         assert!(matches!(Config::load(&path), Err(ConfigError::Shape { .. })));
+        fs::write(&path, "[profile.a]\ninherit = \"default\"\n[profile.a.buttons]\nback = \"none\"\n").unwrap();
+        let c = Config::load(&path).expect("default exists without a table of its own");
+        assert!(c.buttons("a").unwrap().contains_key("back"));
         fs::remove_dir_all(&dir).unwrap();
     }
 
