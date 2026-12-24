@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use familiar_core::actions::Binding;
 use familiar_core::config::{Config, Identity};
-use familiar_core::diversion::{self, Handling, Plan};
+use familiar_core::diversion::{self, Failures, Handling, Plan};
 use familiar_core::gesture::Timing;
 use familiar_core::scroll::Wheels;
 use familiar_core::settings::{self, DeviceSettings};
@@ -38,11 +38,13 @@ pub type Reply<T> = oneshot::Sender<Result<T, String>>;
 pub type HostList = (u8, Vec<(u8, bool, String)>);
 
 pub enum Command {
-    /// New config and the profile to apply from it. `done` is answered once
-    /// every online device has it.
+    /// New config and the profile to apply from it. With `force` everything is
+    /// written again; without, only what differs from what is in place.
+    /// `done` is answered once every online device has it.
     Configure {
         config: Arc<Config>,
         profile: String,
+        force: bool,
         done: Option<Reply<()>>,
     },
     /// Another profile of the current config. Only buttons, wheels and gesture
@@ -148,6 +150,13 @@ pub enum Update {
         settings: DeviceSettings,
         errors: Vec<String>,
     },
+    /// The config was read again and no setting of this device needed
+    /// writing. Clients are told what the config asks of it now.
+    Unchanged {
+        endpoint: PathBuf,
+        index: u8,
+        errors: Vec<String>,
+    },
     /// What could not be applied after a profile switch.
     ButtonErrors {
         endpoint: PathBuf,
@@ -198,6 +207,11 @@ struct Slot {
     applied: Option<Resolved>,
     /// Bindings and wheel modes the device could not take.
     button_errors: Vec<String>,
+    /// A write for `plan` or a wheel may not have arrived, so the next reload
+    /// or profile switch writes them again even if nothing else changed.
+    unsettled: bool,
+    /// The config's settings for this device that were last made sure of.
+    wanted: Option<DeviceSettings>,
     counts: WheelCounts,
     /// The wheel mode from before we took the wheel over, to put back after.
     wheel_before: Option<hires_wheel::Mode>,
@@ -432,6 +446,7 @@ fn apply_buttons(
     let timing = want.timing;
     let idle = slot.plan.controls.is_empty() && slot.wheel_before.is_none() && !slot.thumb_diverted;
     if bindings.is_empty() && !wheels.scroll.smooth() && wheels.thumb.is_none() && idle {
+        slot.unsettled = false;
         return Vec::new();
     }
     let mut plan = diversion::plan(bindings, &slot.controls);
@@ -473,8 +488,6 @@ fn apply_buttons(
         }
     }
 
-    errors.extend(diversion::apply(&mut slot.device, &plan, &slot.plan));
-    errors.extend(apply_wheels(slot, wheels.scroll.smooth(), wheels.thumb.is_some()));
     let diverted: BTreeMap<u16, _> = plan
         .controls
         .iter()
@@ -484,7 +497,9 @@ fn apply_buttons(
             bindings.get(name).map(|b| (*cid, b.clone()))
         })
         .collect();
-    slot.plan = plan;
+    let (smooth, thumb) = (wheels.scroll.smooth(), wheels.thumb.is_some());
+    // The engine learns the actions first, so a button that stays taken over
+    // never does its old action while the device is being written to.
     if let Some(input) = input {
         let msg = InputMsg::Bindings {
             endpoint: endpoint.to_path_buf(),
@@ -497,13 +512,18 @@ fn apply_buttons(
         };
         let _ = input.send(msg);
     }
+    let mut failed = diversion::apply(&mut slot.device, &plan, &slot.plan);
+    failed.extend(apply_wheels(slot, smooth, thumb));
+    slot.unsettled = failed.retry;
+    slot.plan = plan;
+    errors.extend(failed.errors);
     errors
 }
 
 /// Takes over or gives back the main wheel and the thumb wheel. Written every
 /// time, since a device that lost power has forgotten.
-fn apply_wheels(slot: &mut Slot, smooth: bool, thumb: bool) -> Vec<String> {
-    let mut errors = Vec::new();
+fn apply_wheels(slot: &mut Slot, smooth: bool, thumb: bool) -> Failures {
+    let mut failed = Failures::default();
     if smooth || slot.wheel_before.is_some() {
         let r = hires_wheel::mode(&mut slot.device).and_then(|m| {
             if smooth {
@@ -511,12 +531,15 @@ fn apply_wheels(slot: &mut Slot, smooth: bool, thumb: bool) -> Vec<String> {
                 // Direction is a device setting and stays as it is now.
                 hires_wheel::set_mode(&mut slot.device, hires_wheel::Mode { diverted: true, hires: true, ..m })
             } else {
-                let before = slot.wheel_before.take().unwrap_or_default();
+                let before = slot.wheel_before.unwrap_or_default();
                 hires_wheel::set_mode(&mut slot.device, hires_wheel::Mode { inverted: m.inverted, ..before })
             }
         });
-        if let Err(e) = r {
-            errors.push(format!("smooth scrolling: {e}"));
+        match r {
+            // The mode to go back to is kept until the wheel has gone back to it.
+            Ok(()) if !smooth => slot.wheel_before = None,
+            Ok(()) => {}
+            Err(e) => failed.push("smooth scrolling", &e),
         }
     }
     if thumb || slot.thumb_diverted {
@@ -524,10 +547,10 @@ fn apply_wheels(slot: &mut Slot, smooth: bool, thumb: bool) -> Vec<String> {
             .and_then(|t| thumb_wheel::set(&mut slot.device, thumb_wheel::Status { diverted: thumb, ..t }));
         match r {
             Ok(()) => slot.thumb_diverted = thumb,
-            Err(e) => errors.push(format!("thumb wheel: {e}")),
+            Err(e) => failed.push("thumb wheel", &e),
         }
     }
-    errors
+    failed
 }
 
 fn errors_to_strings(errors: Vec<(&'static str, Error)>) -> Vec<String> {
@@ -608,6 +631,11 @@ impl Worker {
         if self.others.contains(&index) || self.slots.get(&index).is_some_and(|s| s.ignored) {
             return;
         }
+        // The device may have reset, so nothing it held is taken as still in place.
+        if let Some(slot) = self.slots.get_mut(&index) {
+            slot.applied = None;
+            slot.wanted = None;
+        }
         let mut dev = Device::new(self.link.clone() as Arc<dyn Exchange>, index);
         let major = match dev.ping() {
             Ok((major, _)) => major,
@@ -658,6 +686,8 @@ impl Worker {
                         plan: Plan::default(),
                         applied: None,
                         button_errors: Vec::new(),
+                        unsettled: false,
+                        wanted: None,
                         counts,
                         wheel_before: None,
                         thumb_diverted: false,
@@ -693,6 +723,7 @@ impl Worker {
         let mut errors = slot.button_errors.clone();
         let want = config.settings_for(&slot.identity);
         let applied = settings::apply_cached(&mut slot.device, &want, &mut slot.cache);
+        slot.wanted = applied.errors.is_empty().then(|| want.clone());
         let latency = since.map(|t| t.elapsed());
         // A DPI shift cut short when the mouse went away ends here. The
         // config's own DPI, when it sets one and it took, is in place already.
@@ -917,24 +948,37 @@ impl Worker {
 
     fn command(&mut self, cmd: Command) {
         match cmd {
-            Command::Configure { config, profile, done } => {
+            Command::Configure { config, profile, force, done } => {
                 self.config = config;
                 self.profile = profile;
                 let want = Resolved::of(&self.config, &self.profile);
                 let online: Vec<u8> =
                     self.slots.iter().filter(|(_, s)| s.online && !s.ignored).map(|(i, _)| *i).collect();
                 for index in online {
-                    let config = self.config.clone();
                     let (endpoint, input, tx) = (self.endpoint.clone(), self.input.clone(), self.tx.clone());
-                    if let Some(slot) = self.slots.get_mut(&index) {
+                    let Some(slot) = self.slots.get_mut(&index) else { continue };
+                    // What the config asks of this device is in place already, unless
+                    // it changed, a write went astray or all of it was asked for again.
+                    if force || slot.unsettled || slot.applied.as_ref() != Some(&want) {
                         let errors = apply_buttons(slot, &want, &endpoint, index, input.as_ref(), &tx);
                         for e in &errors {
                             warn!(index, "setting not applied: {e}");
                         }
                         slot.button_errors = errors;
                     }
-                    let want = config.settings_for(&self.slots[&index].identity);
-                    let _ = self.apply_and_report(index, &want);
+                    let settings = self.config.settings_for(&slot.identity);
+                    if !force && slot.wanted.as_ref() == Some(&settings) {
+                        let errors = slot.button_errors.clone();
+                        if let Some((_, reported)) = &mut slot.reported {
+                            reported.clone_from(&errors);
+                        }
+                        let _ = self.updates.send(Update::Unchanged { endpoint, index, errors });
+                        continue;
+                    }
+                    let made_sure = self.apply_and_report(index, &settings).is_ok();
+                    if let Some(slot) = self.slots.get_mut(&index) {
+                        slot.wanted = made_sure.then_some(settings);
+                    }
                 }
                 if let Some(done) = done {
                     let _ = done.send(Ok(()));
@@ -945,7 +989,7 @@ impl Worker {
                 let want = Resolved::of(&self.config, &self.profile);
                 for (&index, slot) in self.slots.iter_mut().filter(|(_, s)| s.online && !s.ignored) {
                     // This is already in place.
-                    if slot.applied.as_ref() == Some(&want) {
+                    if slot.applied.as_ref() == Some(&want) && !slot.unsettled {
                         continue;
                     }
                     let errors = apply_buttons(slot, &want, &self.endpoint, index, self.input.as_ref(), &self.tx);
@@ -963,14 +1007,27 @@ impl Worker {
                 }
             }
             Command::Set { index, settings, reply } => {
-                let _ = reply.send(self.apply_and_report(index, &settings));
+                let set = self.apply_and_report(index, &settings);
+                if let Some(slot) = self.slots.get_mut(&index) {
+                    match (&set, slot.wanted.as_mut()) {
+                        // A value set by hand that the config then asks for needs no second write.
+                        (Ok(_), Some(wanted)) => wanted.merge_from(&settings),
+                        // What reached the device is not known, so the next reload looks.
+                        _ => slot.wanted = None,
+                    }
+                }
+                let _ = reply.send(set);
             }
             Command::Reapply { index, reply } => {
                 let want = match self.slots.get(&index) {
                     Some(s) => self.config.settings_for(&s.identity),
                     None => DeviceSettings::default(),
                 };
-                let _ = reply.send(self.apply_and_report(index, &want));
+                let applied = self.apply_and_report(index, &want);
+                if let Some(slot) = self.slots.get_mut(&index) {
+                    slot.wanted = applied.is_ok().then_some(want);
+                }
+                let _ = reply.send(applied);
             }
             Command::PlayHaptic { index, waveform, reply } => {
                 let _ = reply.send(self.with_slot(index, |s| haptic::play(&mut s.device, waveform)));
@@ -1093,7 +1150,7 @@ mod tests {
         }
 
         let (done, done_rx) = oneshot::channel();
-        h.send(Command::Configure { config: config(800), profile: "default".into(), done: Some(done) });
+        h.send(Command::Configure { config: config(800), profile: "default".into(), force: false, done: Some(done) });
         done_rx.await.unwrap().unwrap();
         assert_eq!(sim.state().dpi, 800);
         assert!(matches!(next(&mut urx).await, Update::Settings { .. }));
@@ -1116,7 +1173,7 @@ mod tests {
         assert!(matches!(next(&mut urx).await, Update::Battery { .. }));
         assert!(matches!(next(&mut urx).await, Update::Settings { .. }));
         settled(&h).await;
-        assert!(matches!(next(&mut urx).await, Update::Settings { .. }), "only the report asked for just now");
+        assert!(matches!(next(&mut urx).await, Update::Unchanged { .. }), "only the answer to the reload just now");
         assert!(urx.try_recv().is_err());
         tokio::task::spawn_blocking(move || h.stop()).await.unwrap();
     }
@@ -1243,7 +1300,7 @@ mod tests {
     /// Waits until the worker has dealt with everything sent to it so far.
     async fn settled(h: &Handle) {
         let (done, wait) = oneshot::channel();
-        h.send(Command::Configure { config: config(1600), profile: "default".into(), done: Some(done) });
+        h.send(Command::Configure { config: config(1600), profile: "default".into(), force: false, done: Some(done) });
         wait.await.unwrap().unwrap();
     }
 
@@ -1309,7 +1366,7 @@ mod tests {
         }
 
         let (done, done_rx) = oneshot::channel();
-        h.send(Command::Configure { config, profile: "default".into(), done: Some(done) });
+        h.send(Command::Configure { config, profile: "default".into(), force: false, done: Some(done) });
         done_rx.await.unwrap().unwrap();
         match next(&mut urx).await {
             Update::Settings { errors, .. } => assert!(about_gesture(&errors), "{errors:?}"),
@@ -1546,10 +1603,11 @@ mod tests {
                 self.worker.send(Command::Configure {
                     config: Arc::new(config),
                     profile: "default".into(),
+                    force: false,
                     done: Some(done),
                 });
                 wait.await.unwrap().unwrap();
-                while !matches!(next(&mut self.updates).await, Update::Settings { .. }) {}
+                while !matches!(next(&mut self.updates).await, Update::Settings { .. } | Update::Unchanged { .. }) {}
             }
 
             /// Switches to another profile and waits until it is in place.
@@ -1744,6 +1802,77 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn a_reload_that_changes_nothing_for_the_mouse_asks_it_nothing() {
+            let text = "[device.\"*\"]\ndpi = 1600\n[profile.default.buttons]\nback = \"key:f24\"\n\
+                        [profile.default.scroll]\nsmooth = true\n";
+            let mut r = rig(text).await;
+            let asked = |r: &Rig| r.sim.state().requests;
+            // Answered once the worker has finished looking at the receiver's other slots.
+            r.configure(text).await;
+            let before = asked(&r);
+            r.configure(text).await;
+            r.configure(&format!("{text}[notifications]\nbattery-low = 30\n")).await;
+            assert_eq!(asked(&r), before);
+
+            // Something else undid it all behind the daemon's back.
+            let undo = |r: &Rig| {
+                let mut s = r.sim.state();
+                s.reporting.clear();
+                s.wheel_mode = 0;
+                s.dpi = DEFAULT_DPI;
+            };
+            undo(&r);
+            r.configure(text).await;
+            assert!(!r.sim.diverted(0x0053) && r.sim.state().dpi == DEFAULT_DPI, "such a reload does not look");
+            let (done, wait) = oneshot::channel();
+            let config = Arc::new(toml::from_str(text).unwrap());
+            r.worker.send(Command::Configure { config, profile: "default".into(), force: true, done: Some(done) });
+            wait.await.unwrap().unwrap();
+            assert!(r.sim.diverted(0x0053), "asked to apply it all, it does");
+            let (wheel, dpi) = {
+                let s = r.sim.state();
+                (s.wheel_mode & 0x03, s.dpi)
+            };
+            assert_eq!((wheel, dpi), (0x03, 1600));
+
+            undo(&r);
+            let slower = text.replace("1600", "800");
+            r.configure(&slower).await;
+            assert_eq!(r.sim.state().dpi, 800, "a setting that changed is written");
+            assert!(!r.sim.diverted(0x0053), "the buttons, which did not, are left");
+            undo(&r);
+            r.configure(&slower.replace("f24", "f23")).await;
+            assert!(r.sim.diverted(0x0053), "a button that changed is written");
+            assert_eq!(r.sim.state().dpi, DEFAULT_DPI, "the settings, which did not, are left");
+            r.stop().await;
+        }
+
+        #[tokio::test]
+        async fn a_write_that_was_lost_is_made_again_at_the_next_chance() {
+            let text = "[profile.default.scroll]\nsmooth = true\n[profile.more.buttons]\nback = \"key:f24\"\n";
+            let mut r = rig(text).await;
+            // The simulated mouse has its controls at feature index 6; function 3 sets one.
+            r.cable.lose_request(6, 3);
+            r.profile("more").await;
+            assert!(!r.sim.diverted(0x0053), "the write that takes the button over was lost");
+            loop {
+                if let Update::ButtonErrors { errors, .. } = next(&mut r.updates).await {
+                    assert!(errors.iter().any(|e| e.starts_with("back:")), "{errors:?}");
+                    break;
+                }
+            }
+            r.profile("more").await;
+            assert!(r.sim.diverted(0x0053), "asked for the same profile again, the write is made");
+            loop {
+                if let Update::ButtonErrors { errors, .. } = next(&mut r.updates).await {
+                    assert!(errors.is_empty(), "{errors:?}");
+                    break;
+                }
+            }
+            r.stop().await;
+        }
+
+        #[tokio::test]
         async fn held_shortcut_keeps_modifiers_down_and_presses_the_key_once() {
             let r = rig("[profile.default.buttons]\nback = \"key:alt+tab\"\n").await;
             assert!(r.sim.diverted(0x0053));
@@ -1882,7 +2011,12 @@ mod tests {
             let r = rig("[profile.default.buttons]\nback = \"mouse:middle\"\n").await;
             let config: Config = toml::from_str("[profile.default.buttons]\nback = \"key:f24\"\n").unwrap();
             let (done, wait) = oneshot::channel();
-            r.worker.send(Command::Configure { config: Arc::new(config), profile: "default".into(), done: Some(done) });
+            r.worker.send(Command::Configure {
+                config: Arc::new(config),
+                profile: "default".into(),
+                force: false,
+                done: Some(done),
+            });
             wait.await.unwrap().unwrap();
             assert_eq!(r.sim.state().reporting.get(&0x0053), Some(&(reprog::reporting::DIVERTED, 0)));
             r.stop().await;
@@ -2101,6 +2235,7 @@ mod tests {
             r.worker.send(Command::Configure {
                 config: Arc::new(Config::default()),
                 profile: "default".into(),
+                force: false,
                 done: Some(done),
             });
             rx.await.unwrap().unwrap();
@@ -2119,10 +2254,12 @@ mod tests {
             r.worker.send(Command::Configure {
                 config: Arc::new(toml::from_str(text).unwrap()),
                 profile: "default".into(),
+                force: true,
                 done: Some(done),
             });
             rx.await.unwrap().unwrap();
             let writes = r.sim.state().wheel_writes[before..].to_vec();
+            assert!(!writes.is_empty(), "the wheel is written again");
             assert!(writes.iter().all(|m| m & 0x04 != 0), "direction was dropped on the way: {writes:02x?}");
             r.stop().await;
         }
@@ -2172,7 +2309,7 @@ mod tests {
             // Answered after the release the engine sent when the mouse went away.
             let (done, wait) = oneshot::channel();
             let config = Arc::new(toml::from_str("[profile.default.buttons]\nback = \"dpi-shift:400\"\n").unwrap());
-            r.worker.send(Command::Configure { config, profile: "default".into(), done: Some(done) });
+            r.worker.send(Command::Configure { config, profile: "default".into(), force: false, done: Some(done) });
             wait.await.unwrap().unwrap();
             r.sim.reconnect();
             while !matches!(next(&mut r.updates).await, Update::Online { .. }) {}

@@ -127,12 +127,33 @@ pub fn plan(bindings: &BTreeMap<String, Binding>, controls: &[reprog::Control]) 
     out
 }
 
+/// What could not be done to a device. `retry` says that some of it may work
+/// when tried again, as after a lost reply, and is not the device refusing.
+#[derive(Debug, Default)]
+pub struct Failures {
+    pub errors: Vec<String>,
+    pub retry: bool,
+}
+
+impl Failures {
+    pub fn push(&mut self, what: &str, e: &Error) {
+        self.retry |= !e.is_refusal();
+        self.errors.push(format!("{what}: {e}"));
+    }
+
+    pub fn extend(&mut self, other: Failures) {
+        self.retry |= other.retry;
+        self.errors.extend(other.errors);
+    }
+}
+
 /// Applies a plan, also undoing what `previous` did to controls this plan
 /// handles differently or not at all. Every planned control is written, since
 /// a device that lost power has forgotten them all.
-pub fn apply(dev: &mut impl Requester, plan: &Plan, previous: &Plan) -> Vec<String> {
+pub fn apply(dev: &mut impl Requester, plan: &Plan, previous: &Plan) -> Failures {
     use reprog::reporting::{DIVERTED, RAW_XY};
-    let mut errors = Vec::new();
+    let mut failed = Failures::default();
+    let name = |cid: u16| reprog::control_name(cid).map(str::to_string).unwrap_or(format!("{cid:04X}"));
     for (&cid, old) in &previous.controls {
         let r = match (old, plan.controls.get(&cid)) {
             (Handling::Divert { .. }, None) => reprog::set_reporting(dev, cid, 0, DIVERTED | RAW_XY),
@@ -140,7 +161,7 @@ pub fn apply(dev: &mut impl Requester, plan: &Plan, previous: &Plan) -> Vec<Stri
             _ => continue,
         };
         if let Err(e) = r {
-            errors.push(format!("{cid:04X}: {e}"));
+            failed.push(&name(cid), &e);
         }
     }
     for (&cid, h) in &plan.controls {
@@ -152,11 +173,10 @@ pub fn apply(dev: &mut impl Requester, plan: &Plan, previous: &Plan) -> Vec<Stri
             }
         };
         if let Err(e) = r {
-            let name = reprog::control_name(cid).map(str::to_string).unwrap_or(format!("{cid:04X}"));
-            errors.push(format!("{name}: {e}"));
+            failed.push(&name(cid), &e);
         }
     }
-    errors
+    failed
 }
 
 #[cfg(test)]

@@ -339,6 +339,12 @@ impl Manager {
                     self.publish_settings(&k, &settings, errors, false).await;
                 }
             }
+            Update::Unchanged { endpoint, index, errors } => {
+                if let Some(k) = self.key_for(&endpoint, index) {
+                    self.publish_configured(&k).await;
+                    self.publish_errors(&k, errors).await;
+                }
+            }
             Update::ButtonErrors { endpoint, index, errors } => {
                 if let Some(k) = self.key_for(&endpoint, index) {
                     self.publish_errors(&k, errors).await;
@@ -462,6 +468,15 @@ impl Manager {
             }
         }
         emit_changed(&self.conn, &r.path, DEVICE_IFACE, changes).await;
+    }
+
+    /// Publishes what the config asks of a device. Sent even when it is the
+    /// same as before, since clients take any signal as the config having changed.
+    async fn publish_configured(&self, key: &str) {
+        let Some(r) = self.devices.get(key) else { return };
+        let configured = self.config.settings_for(&r.identity).to_map();
+        r.state.lock().configured = configured.clone();
+        emit_changed(&self.conn, &r.path, DEVICE_IFACE, vec![("Configured", map_variant(configured))]).await;
     }
 
     async fn publish_errors(&self, key: &str, errors: Vec<String>) {
@@ -612,7 +627,8 @@ impl Manager {
         let mut waits = Vec::new();
         for h in self.workers.values() {
             let (done, rx) = oneshot::channel();
-            h.send(Command::Configure { config: self.config.clone(), profile: profile.clone(), done: Some(done) });
+            let (config, profile) = (self.config.clone(), profile.clone());
+            h.send(Command::Configure { config, profile, force, done: Some(done) });
             waits.push(rx);
         }
         self.publish_profile().await;
