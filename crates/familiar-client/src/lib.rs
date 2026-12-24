@@ -151,11 +151,15 @@ pub fn ago(unix: u64) -> String {
         return "never".into();
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let s = now.saturating_sub(unix);
+    elapsed(now.saturating_sub(unix))
+}
+
+fn elapsed(s: u64) -> String {
     match s {
         0..60 => format!("{s} s ago"),
         60..3600 => format!("{} min ago", s / 60),
         3600..86400 => format!("{} h ago", s / 3600),
+        86400..172800 => "1 day ago".into(),
         _ => format!("{} days ago", s / 86400),
     }
 }
@@ -250,5 +254,19 @@ impl Daemon {
         let a = zbus::MessageStream::for_match_rule(props, conn, std::num::NonZeroUsize::new(64)).await?;
         let b = zbus::MessageStream::for_match_rule(owner, conn, std::num::NonZeroUsize::new(8)).await?;
         Ok(futures_util::stream::select(a, b).map(|_| ()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elapsed_time_reads_naturally() {
+        let said: Vec<String> = [5, 59, 60, 3599, 3600, 86400, 172799, 172800].into_iter().map(elapsed).collect();
+        assert_eq!(
+            said,
+            ["5 s ago", "59 s ago", "1 min ago", "59 min ago", "1 h ago", "1 day ago", "1 day ago", "2 days ago"]
+        );
     }
 }
