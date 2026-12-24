@@ -208,6 +208,8 @@ struct DeviceInput {
     /// Hi-res units not yet sent as whole low-res notches.
     main_rest: i32,
     thumb_rest: i32,
+    /// The fraction of a hi-res unit the main wheel has moved but not yet sent.
+    main_carry: f32,
     /// Fractional thumb wheel counts carried between events.
     thumb_carry: f32,
     /// When the thumb landed on the thumb wheel, and whether it has turned since.
@@ -318,6 +320,7 @@ impl Engine {
                         timing,
                         main_rest: 0,
                         thumb_rest: 0,
+                        main_carry: 0.0,
                         thumb_carry: 0.0,
                         touch: None,
                     },
@@ -396,7 +399,10 @@ impl Engine {
             return;
         };
         let per_notch = if hires { d.counts.main.max(1) as f32 } else { 1.0 };
-        let units = (delta as f32 * HI_RES_PER_NOTCH as f32 / per_notch * d.wheels.scroll.speed()).round() as i32;
+        // Whole units are sent and the rest kept, so slow turns add up to the speed asked for.
+        let exact = delta as f32 * HI_RES_PER_NOTCH as f32 / per_notch * d.wheels.scroll.speed() + d.main_carry;
+        let units = exact.round() as i32;
+        d.main_carry = exact - units as f32;
         if units == 0 {
             return;
         }

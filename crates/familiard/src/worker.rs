@@ -2010,6 +2010,19 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn a_slow_turn_adds_up_to_the_speed_asked_for() {
+            let r = rig("[profile.default.scroll]\nsmooth = true\nspeed = 0.3\n").await;
+            // One notch, a count at a time. A count is 8 units, so 2.4 at this speed.
+            for _ in 0..15 {
+                r.sim.wheel(1);
+            }
+            let frames = r.frames(15).await;
+            let sent: i32 = frames.iter().flatten().filter(|(axis, _)| *axis == WHEEL_HI).map(|(_, v)| v).sum();
+            assert_eq!(sent, 36, "three tenths of a notch of 120");
+            r.stop().await;
+        }
+
+        #[tokio::test]
         async fn thumb_wheel_volume_and_tap() {
             let r = rig("[profile.default.thumb-wheel]\nmode = \"volume\"\ntap = \"key:f24\"\n").await;
             assert!(r.sim.state().thumb.0, "thumb wheel diverted");
