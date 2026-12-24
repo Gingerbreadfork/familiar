@@ -188,7 +188,10 @@ fn list(path: &Path, profile: &str) -> Result<Vec<Row>> {
 
 #[derive(Debug, PartialEq)]
 enum Saved {
-    Bound { line: String, new_profile: bool },
+    Bound {
+        line: String,
+        new_profile: bool,
+    },
     Unbound,
     /// The profile's own binding is gone, so the one from the named profile applies.
     Inherited(String),
