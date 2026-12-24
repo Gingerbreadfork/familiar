@@ -2,6 +2,8 @@
 Description=Familiar mouse settings daemon
 PartOf=graphical-session.target
 After=graphical-session.target
+# Not for the login screen, which has a graphical session of its own.
+ConditionEnvironment=!XDG_SESSION_CLASS=greeter
 
 [Service]
 Type=notify

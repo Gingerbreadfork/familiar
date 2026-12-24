@@ -57,6 +57,10 @@ async fn main() -> Result<()> {
         .init();
 
     let config_path = parse_args()?;
+    if session::is_greeter().await {
+        info!("this is the login screen; the mouse is left to whoever logs in");
+        std::process::exit(STAND_DOWN);
+    }
     let (config, load_error) = match Config::load(&config_path) {
         Ok(c) => (c, None),
         Err(e) => {
