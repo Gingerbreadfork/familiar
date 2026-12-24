@@ -436,6 +436,13 @@ fn apply_buttons(
     }
     let mut plan = diversion::plan(bindings, &slot.controls);
     let mut errors = plan.errors.clone();
+    // Bindings that load but can do nothing are said here, where clients look.
+    for (name, binding) in bindings {
+        errors.extend(binding.problems().into_iter().map(|why| format!("{name}: {why}")));
+    }
+    if let Some(why) = wheels.thumb.as_ref().and_then(|t| t.tap.as_ref()).and_then(|a| a.problem()) {
+        errors.push(format!("thumb wheel tap: {why}"));
+    }
 
     // A control or wheel taken over with nothing able to send its input would go dead.
     let binding = |cid: u16| reprog::control_name(cid).and_then(|n| bindings.get(n));
@@ -1986,6 +1993,19 @@ mod tests {
             let r = rig("[profile.default.scroll]\nsmooth = true\nspeed = 2.0\n").await;
             r.sim.wheel(15);
             assert_eq!(r.frames(1).await, vec![vec![(WHEEL_HI, 240), (WHEEL, 2)]]);
+            r.stop().await;
+        }
+
+        #[tokio::test]
+        async fn a_binding_that_can_do_nothing_is_reported() {
+            let mut r =
+                rig("[profile.default.buttons]\nback = \"key:KEY_NOPE\"\nforward = { tap = \"dpi-shift:400\" }\n\
+                             [profile.default.thumb-wheel]\ntap = \"dpi:0\"\n")
+                .await;
+            let errors = r.errors().await;
+            assert!(errors.contains(&"back: unknown key KEY_NOPE".to_string()), "{errors:?}");
+            assert!(errors.iter().any(|e| e.starts_with("forward: tap: dpi-shift")), "{errors:?}");
+            assert!(errors.contains(&"thumb wheel tap: a DPI of 0 cannot be set".to_string()), "{errors:?}");
             r.stop().await;
         }
 

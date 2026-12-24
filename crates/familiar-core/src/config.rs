@@ -280,6 +280,21 @@ impl Config {
         Ok(config)
     }
 
+    /// Bindings that load but can do nothing, in every profile, each saying
+    /// where it is. See [`Binding::problems`].
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (name, p) in &self.profile {
+            for (button, binding) in &p.buttons {
+                out.extend(binding.problems().into_iter().map(|why| format!("profile {name:?}, {button}: {why}")));
+            }
+            if let Some(why) = p.thumb_wheel.as_ref().and_then(|t| t.tap.as_ref()).and_then(Action::problem) {
+                out.push(format!("profile {name:?}, thumb wheel tap: {why}"));
+            }
+        }
+        out
+    }
+
     /// The nearest profile `profile` inherits from that satisfies `has`.
     fn inherited_from(&self, profile: &str, has: impl Fn(&Profile) -> bool) -> Option<String> {
         let mut at = self.profile.get(profile).and_then(|p| p.inherit.clone());
@@ -709,6 +724,9 @@ fn profile_files(config: &Config, main: &Path, key: &str, fallback: Option<PathB
 /// the profile's buttons. With `None` it is removed from every file that sets
 /// it, which leaves an inherited binding in charge when there is one.
 pub fn persist_button(path: &Path, profile: &str, button: &str, binding: Option<&Binding>) -> Result<(), ConfigError> {
+    if let Some(why) = binding.and_then(|b| b.problems().into_iter().next()) {
+        return Err(shape(path, format!("{button}: {why}")));
+    }
     let host = hostname();
     let config = Config::load_with_host(path, &host)?;
     let key = format!("{profile}.buttons.{button}");
@@ -767,6 +785,9 @@ pub fn persist_scroll(path: &Path, profile: &str, scroll: &Scroll) -> Result<(),
 /// effect. `None` removes it from every file, which gives the thumb wheel back
 /// to the system or to the profile it inherits from.
 pub fn persist_thumb_wheel(path: &Path, profile: &str, thumb: Option<&ThumbWheel>) -> Result<(), ConfigError> {
+    if let Some(why) = thumb.and_then(|t| t.tap.as_ref()).and_then(Action::problem) {
+        return Err(shape(path, format!("thumb wheel tap: {why}")));
+    }
     let host = hostname();
     let config = Config::load_with_host(path, &host)?;
     let (target, files) = profile_files(&config, path, &format!("{profile}.thumb-wheel"), None);
@@ -1019,6 +1040,32 @@ wheel = \"none\"\n",
         let err =
             load("[profile.default.buttons]\nback = [\"haptic:knock\", \"profile:gimp\"]\n").unwrap_err().to_string();
         assert!(err.contains("profile:gimp names no profile"), "{err}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_binding_that_can_do_nothing_loads_but_cannot_be_saved() {
+        let dir = std::env::temp_dir().join(format!("familiar-problems-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let text = "[profile.default.buttons]\nback = \"key:KEY_NOPE\"\nforward = { tap = \"dpi-shift:400\" }\n\
+                    middle = \"key:alt+left\"\n[profile.default.thumb-wheel]\ntap = \"dpi:0\"\n";
+        fs::write(&path, text).unwrap();
+        let c = Config::load(&path).expect("one dead button does not cost the rest of the file");
+        assert!(c.buttons("default").unwrap().contains_key("middle"));
+        let found = c.problems();
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert!(found.contains(&"profile \"default\", back: unknown key KEY_NOPE".to_string()), "{found:?}");
+        assert!(found.iter().any(|p| p.starts_with("profile \"default\", forward: tap: dpi-shift")), "{found:?}");
+        assert!(found.iter().any(|p| p.starts_with("profile \"default\", thumb wheel tap: a DPI of 0")), "{found:?}");
+
+        let bad = Binding::Direct("key:KEY_NOPE".parse().unwrap());
+        let err = persist_button(&path, "default", "gesture", Some(&bad)).unwrap_err().to_string();
+        assert!(err.contains("gesture: unknown key KEY_NOPE"), "{err}");
+        let tap = ThumbWheel { tap: Some("key:KEY_NOPE".parse().unwrap()), ..Default::default() };
+        assert!(persist_thumb_wheel(&path, "default", Some(&tap)).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), text, "nothing was written");
+        persist_button(&path, "default", "back", None).expect("a dead binding can be removed");
         fs::remove_dir_all(&dir).unwrap();
     }
 

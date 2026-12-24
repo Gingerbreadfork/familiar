@@ -773,6 +773,23 @@ mod tests {
         assert_eq!(&args[args.len() - 4..], ["--", "sh", "-c", "echo hi"], "the command is passed whole");
     }
 
+    #[test]
+    fn every_key_name_the_config_accepts_can_be_sent() {
+        let sendable = |n: &&str| key_code(n).is_some_and(|c| (1..=0x2ff).contains(&c));
+        let unknown: Vec<&str> = familiar_core::keys::NAMES.iter().copied().filter(|n| !sendable(n)).collect();
+        assert!(unknown.is_empty(), "{unknown:?}");
+    }
+
+    #[test]
+    fn every_key_that_can_be_sent_has_a_name_the_config_accepts() {
+        let names = (1..=0x2ff_u16).map(|code| format!("{:?}", evdev::KeyCode::new(code)));
+        let missing: Vec<String> = names
+            .filter(|n| n.starts_with("KEY_") || n.starts_with("BTN_"))
+            .filter(|n| !familiar_core::keys::is_known(n))
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+
     /// Injects F24, which nothing binds, and reads it back from the kernel.
     /// Skipped where `/dev/uinput` is not writable.
     #[test]

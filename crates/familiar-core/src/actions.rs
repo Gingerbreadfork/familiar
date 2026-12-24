@@ -119,6 +119,21 @@ impl Action {
         Ok(Action::List(actions))
     }
 
+    /// Why this action can do nothing, if it cannot: a key that cannot be
+    /// sent, or a DPI of zero. Such an action still loads, so that one mistake
+    /// does not cost the rest of the file.
+    pub fn problem(&self) -> Option<String> {
+        match self {
+            Action::Keys(keys) | Action::Press(keys) => {
+                keys.iter().find(|k| !crate::keys::is_known(k)).map(|k| format!("unknown key {k}"))
+            }
+            Action::Dpi(0) | Action::DpiShift(0) => Some("a DPI of 0 cannot be set".into()),
+            Action::DpiCycle(list) if list.contains(&0) => Some("a DPI of 0 cannot be set".into()),
+            Action::List(list) => list.iter().find_map(Action::problem),
+            _ => None,
+        }
+    }
+
     /// The actions this one runs: the items of a list, or itself.
     pub fn parts(&self) -> &[Action] {
         match self {
@@ -518,6 +533,26 @@ impl Binding {
             Binding::Gestures(g) => g.actions().any(Action::needs_output),
         }
     }
+
+    /// What in this binding can do nothing, each with the gesture it is set
+    /// for. The binding still loads; new ones like it are refused when saved.
+    pub fn problems(&self) -> Vec<String> {
+        const SHIFT: &str = "dpi-shift lasts while the button is held, so it only fits hold, toggle or a button \
+                             bound straight to it";
+        match self {
+            Binding::Direct(a) => a.problem().into_iter().collect(),
+            Binding::Gestures(g) => g
+                .set()
+                .flat_map(|(name, a)| {
+                    // Everything but a hold and a toggle is over as soon as it is recognised.
+                    let brief = !matches!(name, "hold" | "toggle");
+                    let shifts = brief && a.parts().iter().any(|p| matches!(p, Action::DpiShift(_)));
+                    let found = a.problem().into_iter().chain(shifts.then(|| SHIFT.to_string()));
+                    found.map(move |p| format!("{name}: {p}"))
+                })
+                .collect(),
+        }
+    }
 }
 
 impl Serialize for Binding {
@@ -621,6 +656,42 @@ mod tests {
         assert!(t.buttons["haptic"].needs_motion());
         assert!(toml::from_str::<T>("[buttons]\nback = { tapp = \"none\" }").is_err());
         assert!(toml::from_str::<T>("[buttons]\nback = \"key:nope\"").is_err());
+    }
+
+    #[test]
+    fn every_alias_stands_for_a_key_the_kernel_knows() {
+        for (alias, key) in KEY_ALIASES {
+            assert!(crate::keys::is_known(key), "{alias} stands for {key}");
+        }
+        for name in ["a", "z", "0", "9", "f1", "f24"] {
+            assert!(key_name(name).is_some_and(|k| crate::keys::is_known(&k)), "{name}");
+        }
+    }
+
+    #[test]
+    fn bindings_that_can_do_nothing_load_and_say_why() {
+        let direct = |s: &str| Binding::Direct(s.parse().unwrap());
+        assert!(direct("key:ctrl+c").problems().is_empty());
+        assert_eq!(direct("key:ctrl+KEY_NOPE").problems(), ["unknown key KEY_NOPE"]);
+        assert_eq!(direct("press:BTN_BOGUS").problems(), ["unknown key BTN_BOGUS"]);
+        assert_eq!(direct("dpi:0").problems(), ["a DPI of 0 cannot be set"]);
+        assert_eq!(direct("dpi-cycle:0,800").problems().len(), 1);
+        assert!(direct("dpi-shift:400").problems().is_empty(), "a button bound straight to it is held");
+
+        let with = |name: &str, action: &str| {
+            let mut g = Gestures::default();
+            *g.slot_mut(name).unwrap() = Some(action.parse().unwrap());
+            Binding::Gestures(Box::new(g)).problems()
+        };
+        assert!(with("hold", "dpi-shift:400").is_empty() && with("toggle", "dpi-shift:400").is_empty());
+        for name in ["tap", "double", "up", "down-left"] {
+            let found = with(name, "dpi-shift:400");
+            assert!(found.len() == 1 && found[0].starts_with(&format!("{name}: dpi-shift")), "{found:?}");
+        }
+        assert_eq!(with("tap", "key:KEY_NOPE"), ["tap: unknown key KEY_NOPE"]);
+        let list = Action::list(vec!["key:a".parse().unwrap(), "dpi-shift:400".parse().unwrap()]).unwrap();
+        let tap = Gestures { tap: Some(list), ..Default::default() };
+        assert_eq!(Binding::Gestures(Box::new(tap)).problems().len(), 1);
     }
 
     #[test]

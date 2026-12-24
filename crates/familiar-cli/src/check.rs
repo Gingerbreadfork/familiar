@@ -13,16 +13,18 @@ pub struct Outcome {
     pub error: Option<String>,
     /// Included files that were found and merged.
     pub included: Vec<PathBuf>,
+    /// Bindings that load but can do nothing, such as a key name that is not known.
+    pub problems: Vec<String>,
 }
 
 /// Loads `path` with its includes and resolves the default profile, which the
 /// daemon does when it applies the file.
 pub fn check(path: &Path) -> Outcome {
-    let (error, included) = match load(path) {
-        Ok(c) => (None, c.included),
-        Err(e) => (Some(e), Vec::new()),
+    let (error, included, problems) = match load(path) {
+        Ok(c) => (None, c.included.clone(), c.problems()),
+        Err(e) => (Some(e), Vec::new(), Vec::new()),
     };
-    Outcome { path: path.to_path_buf(), ok: error.is_none(), error, included }
+    Outcome { path: path.to_path_buf(), ok: error.is_none(), error, included, problems }
 }
 
 fn load(path: &Path) -> Result<Config, String> {
@@ -57,7 +59,8 @@ pub fn run(file: Option<PathBuf>, json: bool) -> Result<()> {
             // Nobody named this file, and the daemon runs without one.
             if matches!(path.try_exists(), Ok(false)) {
                 if json {
-                    crate::print_json(&Outcome { path, ok: true, error: None, included: Vec::new() })?;
+                    let nothing = Outcome { path, ok: true, error: None, included: Vec::new(), problems: Vec::new() };
+                    crate::print_json(&nothing)?;
                 } else {
                     println!("no config file at {}; nothing to check", path.display());
                 }
@@ -68,12 +71,18 @@ pub fn run(file: Option<PathBuf>, json: bool) -> Result<()> {
     };
     if json {
         crate::print_json(&out)?;
-    } else if out.ok {
+    } else if out.ok && out.problems.is_empty() {
         println!("config ok: {}", out.path.display());
+    } else if out.ok {
+        println!("config loads: {}", out.path.display());
+        for p in &out.problems {
+            println!("does nothing: {p}");
+        }
     }
     match out.error {
         Some(e) => Err(anyhow!(e)),
-        None => Ok(()),
+        None if out.problems.is_empty() => Ok(()),
+        None => Err(anyhow!("{} binding(s) can do nothing", out.problems.len())),
     }
 }
 
@@ -104,6 +113,11 @@ mod tests {
         assert!(!bad.ok);
         let e = bad.error.unwrap();
         assert!(e.contains("extra.toml") && e.contains("unknown key"), "{e}");
+
+        fs::write(dir.join("extra.toml"), "[profile.default.buttons]\nback = \"key:KEY_NOPE\"\n").unwrap();
+        let dead = check(&path);
+        assert!(dead.ok, "it loads, so the daemon keeps the rest");
+        assert_eq!(dead.problems, ["profile \"default\", back: unknown key KEY_NOPE"]);
 
         fs::write(&path, "[profile.default]\ninherit = \"other\"\n[profile.other]\ninherit = \"default\"\n").unwrap();
         assert!(check(&path).error.unwrap().contains("inherit loop"));

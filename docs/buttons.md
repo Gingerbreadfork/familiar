@@ -38,7 +38,7 @@ normal behaviour.
 | `haptic:completed` | Plays a waveform; `familiar haptic` lists them |
 | `dpi:1600` | Sets the DPI |
 | `dpi-cycle:800,1600,3200` | Steps to the next DPI in the list after the current one, or to the first when the current DPI is not in it |
-| `dpi-shift:400` | Uses this DPI while the button is held, for precise work |
+| `dpi-shift:400` | Uses this DPI while the button is held, for precise work. It fits a button bound straight to it, `hold` and `toggle`; in the other gestures it does nothing |
 | `smartshift:toggle` | Switches the wheel between ratchet and free spin |
 | `host:2` | Easy-Switch to channel 2 |
 | `profile:gimp` | Pins the `gimp` profile; `profile:auto` follows the focused window again. See [profiles.md](profiles.md) |
@@ -135,5 +135,6 @@ Nothing is sent while the session is locked, and anything held is let go.
 ## When something does not work
 
 `familiar status` lists bindings the mouse could not take under
-"not applied", for example a button the mouse does not have.
+"not applied", for example a button the mouse does not have or a key name
+that is not known. `familiar check` finds the second kind without the mouse.
 `familiar undivert` puts every button back to normal at any time.
