@@ -218,7 +218,7 @@
 		font-family: var(--narrow);
 		font-size: 24px;
 		font-weight: 500;
-		fill: var(--m-steel-3);
+		fill: var(--muted);
 	}
 
 	.chan {
@@ -227,8 +227,8 @@
 	}
 
 	.chan.here {
-		fill: #fff;
-		filter: drop-shadow(0 0 7px rgb(255 255 255 / 0.9));
+		fill: var(--led);
+		filter: drop-shadow(0 0 7px var(--led-glow));
 	}
 
 	.es-well {
