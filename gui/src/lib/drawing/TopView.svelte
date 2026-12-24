@@ -203,11 +203,14 @@
 	/>
 	<path class="thumb-edge" d={SHAPES.thumb} />
 
-	<!-- What the pointer can pick. -->
 	{#if live}
 		{#each PICKS as p (p.id)}
+			<path class={['glow', lit(p.id) && 'lit', app.selected === p.id && 'chosen']} d={p.d} />
+		{/each}
+		<!-- What the pointer can pick. -->
+		{#each PICKS as p (p.id)}
 			<path
-				class={['pick', p.pad && 'pad', lit(p.id) && 'lit', app.selected === p.id && 'chosen']}
+				class={['pick', p.pad && 'pad']}
 				d={p.d}
 				role="presentation"
 				onpointerenter={() => (app.hovered = p.id)}
@@ -401,23 +404,30 @@
 		stroke: transparent;
 		stroke-width: 3;
 		cursor: pointer;
-		transition:
-			fill 0.15s,
-			stroke 0.15s;
 	}
 
+	/* A wider edge to aim at. It never changes, so lighting a part cannot move the pointer off it. */
 	.pick.pad {
 		stroke-width: 22;
 		stroke-linejoin: round;
 	}
 
-	.pick.lit {
-		fill: var(--m-pick);
-		stroke: var(--ink);
+	.glow {
+		fill: transparent;
+		stroke: transparent;
 		stroke-width: 3.5;
+		pointer-events: none;
+		transition:
+			fill 0.15s,
+			stroke 0.15s;
 	}
 
-	.pick.chosen {
+	.glow.lit {
+		fill: var(--m-pick);
+		stroke: var(--ink);
+	}
+
+	.glow.chosen {
 		stroke-width: 4;
 		filter: drop-shadow(0 0 10px var(--m-pick));
 	}
