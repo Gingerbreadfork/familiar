@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "familiar-cli"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "familiar-client"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "familiar-core",
@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "familiar-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "familiar-hidpp",
  "serde",
@@ -301,7 +301,7 @@ dependencies = [
 
 [[package]]
 name = "familiar-hidpp"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "thiserror",
@@ -309,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "familiar-hidraw"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "familiar-hidpp",
  "libc",
@@ -317,7 +317,7 @@ dependencies = [
 
 [[package]]
 name = "familiard"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "evdev",
