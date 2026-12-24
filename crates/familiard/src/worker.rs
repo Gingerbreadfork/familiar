@@ -4,7 +4,7 @@
 //! The endpoint's [`Link`] reads in its own thread, so events and commands
 //! arrive here on one queue and are never dropped while a request is waiting.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
@@ -218,6 +218,8 @@ struct Worker {
     slots: HashMap<u8, Slot>,
     /// Last time we tried to identify an unknown index, to avoid retry storms.
     tried: HashMap<u8, Instant>,
+    /// Indices of devices that are not mice, which are left alone.
+    others: HashSet<u8>,
     updates: UnboundedSender<Update>,
     tx: mpsc::Sender<Msg>,
     input: Option<mpsc::Sender<InputMsg>>,
@@ -273,6 +275,7 @@ pub fn spawn_with(
             profile,
             slots: HashMap::new(),
             tried: HashMap::new(),
+            others: HashSet::new(),
             updates,
             tx: worker_tx,
             input,
@@ -291,7 +294,20 @@ pub fn spawn_with(
     Ok(Handle { tx, thread: Some(thread) })
 }
 
-fn identify(dev: &mut Device) -> Result<(Identity, HashMap<u8, u16>), Error> {
+/// Who a device is, and its feature IDs by feature index.
+struct Identified {
+    identity: Identity,
+    features: HashMap<u8, u16>,
+}
+
+/// Reads who a device is and which features it has. A device that is not a
+/// mouse gives back its kind and is not read any further.
+fn identify(dev: &mut Device) -> Result<Result<Identified, info::Kind>, Error> {
+    if let Some(kind) = info::known_kind(dev)?
+        && !kind.is_pointer()
+    {
+        return Ok(Err(kind));
+    }
     let features: HashMap<u8, u16> = dev.enumerate()?.into_iter().map(|e| (e.slot.index, e.id)).collect();
     let name = info::name(dev).unwrap_or_default();
     let mut models: Vec<String> = Vec::new();
@@ -304,7 +320,7 @@ fn identify(dev: &mut Device) -> Result<(Identity, HashMap<u8, u16>), Error> {
             }
         }
     }
-    Ok((Identity { unit_id, models, name }, features))
+    Ok(Ok(Identified { identity: Identity { unit_id, models, name }, features }))
 }
 
 /// Puts every control back to plain reporting, logging what was left diverted.
@@ -527,7 +543,7 @@ impl Worker {
     /// is retried a few times without blocking this thread. `since` is when the
     /// device announced itself, for measuring how quickly it was ready.
     fn connect(&mut self, index: u8, attempt: Option<u8>, since: Option<Instant>) {
-        if self.slots.get(&index).is_some_and(|s| s.ignored) {
+        if self.others.contains(&index) || self.slots.get(&index).is_some_and(|s| s.ignored) {
             return;
         }
         let mut dev = Device::new(self.link.clone() as Arc<dyn Exchange>, index);
@@ -553,7 +569,12 @@ impl Worker {
         let slot = match self.slots.entry(index) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => match identify(&mut dev) {
-                Ok((identity, features)) => {
+                Ok(Err(kind)) => {
+                    info!(index, ?kind, "not a mouse; leaving it alone");
+                    self.others.insert(index);
+                    return;
+                }
+                Ok(Ok(Identified { identity, features })) => {
                     info!(index, name = %identity.name, unit = %identity.unit_id, "device found");
                     let controls = reprog::controls(&mut dev).unwrap_or_default();
                     if let Ok(mut r) = self.routes.write() {
@@ -680,6 +701,8 @@ impl Worker {
                 self.forget_routes(c.index);
             }
             if c.linked {
+                // Another device may have been paired into a slot that held no mouse.
+                self.others.remove(&c.index);
                 self.connect(c.index, Some(0), Some(Instant::now()));
             } else {
                 self.offline(c.index);
@@ -1038,6 +1061,64 @@ mod tests {
         assert_eq!(sim.state().dpi, DEFAULT_DPI);
 
         h.send(Command::Resume { index: 2 });
+        assert!(matches!(next(&mut urx).await, Update::Online { index: 2, .. }));
+        assert_eq!(sim.state().dpi, 1600);
+        tokio::task::spawn_blocking(move || h.stop()).await.unwrap();
+    }
+
+    /// A worker on a simulated receiver whose only device says it is a keyboard
+    /// and has one control diverted by another program.
+    fn keyboard() -> (Sim, Handle, UnboundedReceiver<Update>) {
+        let (sim, transport) = Sim::receiver(2);
+        {
+            let mut s = sim.state();
+            s.kind = 0;
+            s.reporting.insert(0x00C4, (reprog::reporting::DIVERTED, 0));
+        }
+        let (utx, urx) = unbounded_channel();
+        let h = spawn_with(Box::new(transport), "/dev/sim".into(), true, config(1600), "default".into(), utx, None)
+            .unwrap();
+        (sim, h, urx)
+    }
+
+    /// Waits until the worker has dealt with everything sent to it so far.
+    async fn settled(h: &Handle) {
+        let (done, wait) = oneshot::channel();
+        h.send(Command::Configure { config: config(1600), profile: "default".into(), done: Some(done) });
+        wait.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_keyboard_on_the_receiver_is_left_alone() {
+        let (sim, h, mut urx) = keyboard();
+        settled(&h).await;
+        assert!(urx.try_recv().is_err(), "it is not registered");
+        assert_eq!(sim.state().dpi, DEFAULT_DPI, "no settings are applied to it");
+
+        let asked = sim.state().requests;
+        sim.battery_event(40);
+        settled(&h).await;
+        assert_eq!(sim.state().requests, asked, "what it sends is not answered");
+
+        sim.disconnect();
+        sim.reconnect();
+        sim.state().reporting.insert(0x00C4, (reprog::reporting::DIVERTED, 0));
+        settled(&h).await;
+        assert!(urx.try_recv().is_err(), "still a keyboard after it wakes");
+
+        tokio::task::spawn_blocking(move || h.stop()).await.unwrap();
+        assert!(sim.diverted(0x00C4), "what another program diverted stays diverted");
+    }
+
+    #[tokio::test]
+    async fn a_mouse_paired_where_a_keyboard_was_is_taken() {
+        let (sim, h, mut urx) = keyboard();
+        settled(&h).await;
+        assert!(urx.try_recv().is_err());
+
+        sim.state().kind = 3;
+        sim.disconnect();
+        sim.reconnect();
         assert!(matches!(next(&mut urx).await, Update::Online { index: 2, .. }));
         assert_eq!(sim.state().dpi, 1600);
         tokio::task::spawn_blocking(move || h.stop()).await.unwrap();

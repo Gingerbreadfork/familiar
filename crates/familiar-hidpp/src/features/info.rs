@@ -1,7 +1,7 @@
 //! Device identity: firmware (`0x0003`), name and kind (`0x0005`), friendly name (`0x0007`).
 
 use super::be16;
-use crate::{Error, Requester};
+use crate::{Error, FeatureError, Requester};
 
 pub const FW_VERSION: u16 = 0x0003;
 pub const NAME: u16 = 0x0005;
@@ -101,6 +101,29 @@ pub enum Kind {
     Presenter,
     Receiver,
     Other(u8),
+}
+
+impl Kind {
+    /// Whether this is a mouse or a trackball.
+    pub fn is_pointer(self) -> bool {
+        matches!(self, Kind::Mouse | Kind::Trackball)
+    }
+}
+
+/// What the device says it is, or `None` when it has no way to say.
+pub fn known_kind(dev: &mut impl Requester) -> Result<Option<Kind>, Error> {
+    use FeatureError as F;
+    match kind(dev) {
+        Ok(k) => Ok(Some(k)),
+        Err(Error::Unsupported(_) | Error::Feature(F(F::INVALID_FUNCTION | F::UNSUPPORTED))) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether the device is a mouse or a trackball. One that cannot say what it
+/// is counts as one.
+pub fn is_pointer(dev: &mut impl Requester) -> Result<bool, Error> {
+    Ok(known_kind(dev)?.is_none_or(Kind::is_pointer))
 }
 
 pub fn kind(dev: &mut impl Requester) -> Result<Kind, Error> {

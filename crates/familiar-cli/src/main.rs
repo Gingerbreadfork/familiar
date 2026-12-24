@@ -121,7 +121,7 @@ enum Command {
     /// Check the installation and say how to fix each problem found.
     Doctor,
     /// Put every control, the wheel and the thumb wheel back to plain reporting,
-    /// on every device found. Safe to run at any time.
+    /// on every mouse found, or on the device --device names. Safe to run at any time.
     Undivert,
     /// Print device events. Diverted controls are restored on exit.
     Events {
@@ -533,7 +533,7 @@ fn cmd_host(cli: &Cli, channel: Option<u8>, rename: Option<&str>) -> Result<()> 
 fn cmd_undivert(cli: &Cli) -> Result<()> {
     let mut failed = false;
     for ep in discover::endpoints(cli.path.as_deref())? {
-        for d in ep.devices.iter().filter(|d| d.protocol.0 >= 2 && cli.device.is_none_or(|i| i == d.index)) {
+        for d in ep.devices.iter().filter(|d| d.wanted(cli.device)) {
             let mut dev = Device::new(ep.link.clone() as Arc<dyn Exchange>, d.index);
             match familiar_core::diversion::clear(&mut dev) {
                 Ok(c) if c.is_empty() => println!("{} index {}: nothing diverted", ep.info.path.display(), d.index),

@@ -33,6 +33,7 @@ impl FeatureError {
     pub const OUT_OF_RANGE: u8 = 0x03;
     pub const INVALID_FUNCTION: u8 = 0x07;
     pub const BUSY: u8 = 0x08;
+    pub const UNSUPPORTED: u8 = 0x09;
 
     pub fn name(self) -> &'static str {
         match self.0 {

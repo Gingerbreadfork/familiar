@@ -83,7 +83,7 @@ pub struct ManagerIface {
 
 #[interface(name = "io.github.gingerbreadfork.Familiar.Manager1")]
 impl ManagerIface {
-    /// Object paths of every device seen since the daemon started.
+    /// Object paths of every mouse seen since the daemon started.
     #[zbus(property)]
     fn devices(&self) -> Vec<OwnedObjectPath> {
         self.state.lock().devices.clone()

@@ -4,6 +4,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use hidpp::features::info;
 use hidpp::{DIRECT, Device, Exchange, Incoming, Link, Policy, TOOL_SWIDS, receiver};
 use hidpp_hidraw::{BUS_USB, Hidraw, HidrawInfo};
 
@@ -25,6 +26,16 @@ impl Endpoint {
 pub struct Found {
     pub index: u8,
     pub protocol: (u8, u8),
+    /// A mouse or trackball, or a device that does not say what it is.
+    pub pointer: bool,
+}
+
+impl Found {
+    /// A HID++ 2.0 device that commands act on: the one at `index` when it
+    /// is given, whatever it is, and otherwise only a mouse.
+    pub fn wanted(&self, index: Option<u8>) -> bool {
+        self.protocol.0 >= 2 && index.map_or(self.pointer, |i| i == self.index)
+    }
 }
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(400);
@@ -45,8 +56,12 @@ pub fn open(info: HidrawInfo) -> Result<Endpoint> {
     let devices = indices
         .into_iter()
         .filter_map(|index| {
-            let dev = Device::new(link.clone() as Arc<dyn Exchange>, index);
-            dev.ping().ok().map(|protocol| Found { index, protocol })
+            let mut dev = Device::new(link.clone() as Arc<dyn Exchange>, index);
+            let protocol = dev.ping().ok()?;
+            // Asked twice before giving up, so one lost reply does not make a keyboard a mouse.
+            let pointer = protocol.0 < 2
+                || info::is_pointer(&mut dev).or_else(|_| info::is_pointer(&mut dev)).unwrap_or(true);
+            Some(Found { index, protocol, pointer })
         })
         .collect();
     let mut link = Arc::try_unwrap(link).unwrap_or_else(|_| unreachable!("probe devices are dropped"));
@@ -71,17 +86,26 @@ pub struct Selected {
     pub events: Receiver<Incoming>,
 }
 
-/// Picks the device to act on: the requested index, or the first HID++ 2.0 device found.
+/// Picks the device to act on: the requested index, or the first HID++ 2.0
+/// mouse found. Where several devices have the requested index, a mouse wins.
 pub fn select(path: Option<&Path>, index: Option<u8>, policy: Policy) -> Result<Selected> {
+    let mut found: Vec<(Endpoint, Found)> = Vec::new();
     for ep in endpoints(path)? {
-        let Some(d) = ep.devices.iter().find(|d| d.protocol.0 >= 2 && index.is_none_or(|i| i == d.index)) else {
-            continue;
-        };
+        if let Some(d) = ep.devices.iter().find(|d| d.wanted(index)).cloned() {
+            found.push((ep, d));
+        }
+    }
+    let at = found.iter().position(|(_, d)| d.pointer).unwrap_or(0);
+    if at < found.len() {
+        let (ep, d) = found.swap_remove(at);
         let device = Device::new(ep.link.clone() as Arc<dyn Exchange>, d.index).with_policy(policy);
         return Ok(Selected { path: ep.info.path.clone(), device, events: ep.events });
     }
     match index {
         Some(i) => bail!("no HID++ 2.0 device answered at index {i}; it may be asleep, so move the mouse and retry"),
-        None => bail!("no HID++ 2.0 device answered; it may be asleep, so move the mouse and retry"),
+        None => bail!(
+            "no HID++ 2.0 mouse answered; it may be asleep, so move the mouse and retry. \
+             `familiar list` shows what did answer, and --device picks one by index"
+        ),
     }
 }

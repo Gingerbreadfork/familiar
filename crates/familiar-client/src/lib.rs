@@ -128,7 +128,10 @@ impl Daemon {
         }
         match first_offline {
             Some(d) => Err(anyhow!("{} is asleep or disconnected; move the mouse and retry", d.name().await?)),
-            None => Err(anyhow!("the daemon has not seen a matching device")),
+            None if index.is_some() => Err(anyhow!(
+                "the daemon has not seen a mouse at that index; it leaves other devices alone, so add --direct for one"
+            )),
+            None => Err(anyhow!("the daemon has not seen a mouse yet")),
         }
         .context("familiard")
     }

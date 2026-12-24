@@ -1,7 +1,7 @@
 //! The user's config file, `$XDG_CONFIG_HOME/familiar/config.toml`.
 //!
 //! ```toml
-//! [device."*"]             # every device
+//! [device."*"]             # every mouse
 //! haptic = 60
 //!
 //! [device."B042"]          # by model ID

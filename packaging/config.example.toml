@@ -9,7 +9,7 @@ version = 1
 # hold every machine's settings. Saves go to the file that defines the section.
 # include = ["hosts/{hostname}.toml"]
 
-# Settings for every device.
+# Settings for every mouse.
 [device."*"]
 haptic = 60            # strength 0-100, 0 turns haptics off
 

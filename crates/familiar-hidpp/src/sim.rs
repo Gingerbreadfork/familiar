@@ -36,6 +36,8 @@ pub const DEFAULT_DPI: u16 = 1000;
 pub struct SimState {
     pub index: u8,
     pub online: bool,
+    /// What Device Name says the device is: 3 is a mouse, 0 a keyboard.
+    pub kind: u8,
     pub dpi: u16,
     pub battery: u8,
     pub requests: usize,
@@ -73,6 +75,7 @@ impl Sim {
             state: Mutex::new(SimState {
                 index,
                 online: true,
+                kind: 3,
                 dpi: DEFAULT_DPI,
                 battery: 80,
                 requests: 0,
@@ -276,7 +279,7 @@ impl SimState {
             (0x0003, 1) => reply(req, &[0, b'R', b'B', b'M', 0x27, 0x00, 0x00, 0x15]),
             (0x0005, 0) => reply(req, &[NAME.len() as u8]),
             (0x0005, 1) => reply(req, &NAME[(p[0] as usize).min(NAME.len())..]),
-            (0x0005, 2) => reply(req, &[3]),
+            (0x0005, 2) => reply(req, &[self.kind]),
             (0x1004, 1) => reply(req, &[self.battery, 4, 0, 0]),
             (0x2201, 1) => reply(req, &[0, 0x00, 0xC8, 0xE0, 0x32, 0x1F, 0x40, 0, 0]),
             (0x2201, 2) => {
