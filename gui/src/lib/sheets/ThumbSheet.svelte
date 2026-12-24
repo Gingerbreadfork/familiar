@@ -5,6 +5,7 @@
 	import Switch from '../ui/Switch.svelte';
 	import { app } from '../state.svelte';
 	import type { ThumbView } from '../types';
+	import { untrack } from 'svelte';
 
 	let s = $derived(app.device?.settings ?? {});
 	let thumb = $derived(app.config?.thumb ?? null);
@@ -28,6 +29,16 @@
 	}
 
 	const times = (n: number) => `${n.toFixed(1)}×`;
+	// The scale grows to hold a speed set by hand, and stays that wide while the sheet is open.
+	let slowest = $state(0.5);
+	let fastest = $state(3);
+	$effect.pre(() => {
+		const speed = app.config?.thumb?.speed ?? 1;
+		untrack(() => {
+			slowest = Math.min(slowest, Math.floor(speed * 10) / 10);
+			fastest = Math.max(fastest, Math.ceil(speed * 10) / 10);
+		});
+	});
 </script>
 
 <Sheet id="thumb-wheel" onMouse>
@@ -43,8 +54,8 @@
 		{#if thumb && thumb.mode !== 'none'}
 			<Scale
 				label="Speed"
-				min={0.5}
-				max={3}
+				min={slowest}
+				max={fastest}
 				step={0.1}
 				value={thumb.speed}
 				format={times}

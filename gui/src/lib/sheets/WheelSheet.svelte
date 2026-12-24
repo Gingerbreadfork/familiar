@@ -10,12 +10,23 @@
 	import Scale from '../ui/Scale.svelte';
 	import Switch from '../ui/Switch.svelte';
 	import { app } from '../state.svelte';
+	import { untrack } from 'svelte';
 
 	let s = $derived(app.device?.settings ?? {});
 	let offline = $derived(!app.ready);
 	let config = $derived(app.config);
 	let shifting = $derived(s.smartshift !== undefined && s.smartshift !== 'off');
 	const times = (n: number) => `${n.toFixed(1)}×`;
+	// The scale grows to hold a speed set by hand, and stays that wide while the sheet is open.
+	let slowest = $state(0.5);
+	let fastest = $state(3);
+	$effect.pre(() => {
+		const speed = app.config?.speed ?? 1;
+		untrack(() => {
+			slowest = Math.min(slowest, Math.floor(speed * 10) / 10);
+			fastest = Math.max(fastest, Math.ceil(speed * 10) / 10);
+		});
+	});
 </script>
 
 <Sheet id="wheel" onMouse>
@@ -73,8 +84,8 @@
 		{#if config?.smooth}
 			<Scale
 				label="Speed"
-				min={0.5}
-				max={3}
+				min={slowest}
+				max={fastest}
 				step={0.1}
 				value={config.speed}
 				format={times}
