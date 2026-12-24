@@ -48,6 +48,14 @@
 	let current = $derived(value);
 	let mods = $derived(parse(current).mods);
 	let key = $derived(parse(current).key);
+	/** The switches that are on, in words, when there is no key to go with them. */
+	let alone = $derived(key ? '' : ordered(mods).map((m) => LABELS[m]).join(' + '));
+	/** Whether the saved shortcut is exactly those switches on their own. */
+	let savedAlone = $derived(
+		alone !== '' && !parse(current).key && ordered(parse(current).mods).join() === ordered(mods).join()
+	);
+	let own = $derived(mods.length > 1 ? 'on their own' : 'on its own');
+	let recorder = $state<HTMLButtonElement>();
 	let recording = $state(false);
 	let unsendable = $state(false);
 	/** Modifiers held down during this recording. */
@@ -62,8 +70,8 @@
 
 	function toggle(m: string) {
 		mods = mods.includes(m) ? mods.filter((x) => x !== m) : [...mods, m];
-		// A saved shortcut changes with its switches, also one made of modifiers alone.
-		if (key || parse(current).mods.length) emit();
+		// A shortcut with a key changes with its switches. Switches alone are saved by their own button.
+		if (key) emit();
 	}
 
 	function start(button: HTMLButtonElement) {
@@ -146,8 +154,11 @@
 				? 'Listening. Press a key.'
 				: key
 					? `Key ${describe(`key:${key}`)}. Press to record a different key.`
-					: 'Record a key'}
+					: savedAlone
+						? `${alone} ${own}. Press to record a key.`
+						: 'Choose a key. Press to record one.'}
 			aria-describedby={describedby}
+			bind:this={recorder}
 			{@attach (el) => {
 				if (listen) start(el);
 			}}
@@ -160,13 +171,23 @@
 				Press a key
 			{:else if key}
 				{describe(`key:${key}`)}
-			{:else if mods.length}
-				On its own
+			{:else if savedAlone}
+				{own[0].toUpperCase() + own.slice(1)}
 			{:else}
 				Choose a key
 			{/if}
 		</button>
 	</span>
+	{#if alone && !savedAlone && !recording}
+		<button
+			class="cap small"
+			aria-describedby={describedby}
+			onclick={() => {
+				emit();
+				recorder?.focus();
+			}}>Use {alone} {own}</button
+		>
+	{/if}
 	<p class="note" role="status">
 		{#if recording && unsendable}
 			That key cannot be sent. Try another.
