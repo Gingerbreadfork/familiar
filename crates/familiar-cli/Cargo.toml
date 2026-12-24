@@ -28,3 +28,6 @@ serde_json.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+hidpp = { workspace = true, features = ["serde", "mock"] }

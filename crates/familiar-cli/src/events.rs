@@ -117,9 +117,11 @@ fn apply(dev: &mut Device, opts: &Options, restore: &mut Restore) -> Result<()> 
     Ok(())
 }
 
+/// Puts back what was changed, the last change first, so a control changed
+/// twice ends as it began.
 fn undo(dev: &mut Device, r: &Restore) {
     use reprog::reporting::{DIVERTED, FORCE_RAW_XY, RAW_XY};
-    for &(cid, flags) in &r.controls {
+    for &(cid, flags) in r.controls.iter().rev() {
         let set = flags & (DIVERTED | RAW_XY | FORCE_RAW_XY);
         let clear = (DIVERTED | RAW_XY | FORCE_RAW_XY) & !flags;
         if let Err(e) = reprog::set_reporting(dev, cid, set, clear) {
@@ -168,6 +170,19 @@ fn describe(feature: u16, p: &Packet) -> String {
     }
 }
 
+/// The device while its events are being watched. Dropping it restores what
+/// was changed, however the watching ended.
+struct Watched<'a> {
+    dev: &'a mut Device,
+    restore: Restore,
+}
+
+impl Drop for Watched<'_> {
+    fn drop(&mut self) {
+        undo(self.dev, &self.restore);
+    }
+}
+
 pub fn run(dev: &mut Device, events: Receiver<Incoming>, opts: Options) -> Result<()> {
     let features = dev.enumerate()?;
     let by_index: HashMap<u8, u16> = features.iter().map(|e| (e.slot.index, e.id)).collect();
@@ -184,9 +199,9 @@ pub fn run(dev: &mut Device, events: Receiver<Incoming>, opts: Options) -> Resul
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
     let mut out = std::io::stdout().lock();
 
-    let mut restore = Restore::default();
     let me = dev.index();
-    let result = apply(dev, &opts, &mut restore).and_then(|()| {
+    let mut watched = Watched { dev, restore: Restore::default() };
+    apply(watched.dev, &opts, &mut watched.restore).and_then(|()| {
         if !opts.json {
             eprintln!("listening for events from device {me}; press Ctrl-C to stop");
         }
@@ -214,9 +229,7 @@ pub fn run(dev: &mut Device, events: Receiver<Incoming>, opts: Options) -> Resul
             }
         }
         Ok(())
-    });
-    undo(dev, &restore);
-    result
+    })
 }
 
 #[cfg(test)]
@@ -227,6 +240,39 @@ mod tests {
 
     fn long(device: u8, sub_id: u8, address: u8, params: &[u8]) -> Packet {
         Packet::new(ReportKind::Long, device, sub_id, address, params).unwrap()
+    }
+
+    /// Whether the simulated wheel and thumb wheel are diverted.
+    fn taken(sim: &hidpp::sim::Sim) -> (bool, bool) {
+        let s = sim.state();
+        (s.wheel_mode & 0x01 != 0, s.thumb.0)
+    }
+
+    #[test]
+    fn a_control_diverted_twice_is_put_back() {
+        use hidpp::sim::Sim;
+        use hidpp::{Link, TOOL_SWIDS};
+
+        let (sim, transport) = Sim::receiver(2);
+        let link = Arc::new(Link::new(Box::new(transport), TOOL_SWIDS, |_| {}).unwrap());
+        let mut dev = Device::new(link, 2);
+        let opts = Options {
+            divert: vec![0x0053, 0x0053],
+            raw_xy: false,
+            force_raw_xy: false,
+            wheel: true,
+            hires: false,
+            thumb: true,
+            json: false,
+        };
+        {
+            let mut watched = Watched { dev: &mut dev, restore: Restore::default() };
+            apply(watched.dev, &opts, &mut watched.restore).unwrap();
+            let (wheel, thumb) = taken(&sim);
+            assert!(sim.diverted(0x0053) && wheel && thumb, "all three are diverted while watching");
+        }
+        assert!(!sim.diverted(0x0053), "back as it was once the watching ends");
+        assert_eq!(taken(&sim), (false, false));
     }
 
     #[test]

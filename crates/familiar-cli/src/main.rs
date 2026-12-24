@@ -9,7 +9,7 @@ mod events;
 mod man;
 mod profile;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -579,7 +579,10 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::Events { divert, raw_xy, force_raw_xy, wheel, hires, thumb } => {
-            let divert = divert.iter().map(|s| parse_control(s)).collect::<Result<Vec<_>>>()?;
+            let mut divert = divert.iter().map(|s| parse_control(s)).collect::<Result<Vec<_>>>()?;
+            // A control named twice is diverted and restored once.
+            let mut seen = HashSet::new();
+            divert.retain(|cid| seen.insert(*cid));
             let mut sel = discover::select(cli.path.as_deref(), cli.device, Policy::Normal)?;
             let opts = events::Options {
                 divert,
