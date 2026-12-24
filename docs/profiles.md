@@ -90,7 +90,8 @@ A button can do the same with a `profile:` action: `profile:slides` pins
 that profile and `profile:auto` follows the focused window again. In the
 example the gesture button lets go of a pinned profile. The daemon remembers
 the windows reported while a profile is pinned, so unpinning goes straight to
-the profile for the window that has focus now.
+the profile for the window that has focus now. A pin lasts until the daemon
+restarts.
 
 `familiar status` shows the active profile whenever it is not `default`
 chosen by the focused window. If the config file changes and the active or

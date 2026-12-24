@@ -1,9 +1,11 @@
 # Event stream
 
 `familiar events --json` prints one JSON object per line for every event
-the mouse sends. Add `--divert <control>`, `--raw-xy`, `--wheel` or `--thumb`
-to route those controls to the stream instead of the desktop; they are put
-back when the command exits.
+the mouse sends. Add `--divert <control>`, `--wheel` or `--thumb` to route
+those controls to the stream instead of the desktop; they are put back when
+the command exits. `--raw-xy` adds pointer movement while a diverted control
+is held, `--force-raw-xy` reports it all the time on controls that can, which
+freezes the pointer, and `--hires` puts the diverted wheel in its hi-res mode.
 
 Every line has these fields:
 
@@ -23,7 +25,7 @@ Every line has these fields:
 | `raw-xy` | `dx`, `dy`: pointer movement while a control diverted with `--raw-xy` is held |
 | `wheel` | `delta`, `periods`, `hires` |
 | `ratchet` | `ratchet`: true when the wheel switched to ratchet mode |
-| `thumb-wheel` | `delta`, `rotation` (`start`, `active`, `stop`, `inactive`), `touch`, `tap` |
+| `thumb-wheel` | `delta`, `rotation` (`start`, `active`, `stop`, `inactive`, or `unknown` for a phase not seen before), `touch`, `tap` |
 | `battery` | `percent` (null when unknown), `charging` |
 | `connection` | `linked`, `wpid` |
 | `other` | none |

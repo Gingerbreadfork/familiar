@@ -7,7 +7,7 @@
 | Member | Type | |
 |---|---|---|
 | `Devices` | property `ao` | Every mouse seen since the daemon started. Keyboards and other devices on the same receiver are left alone |
-| `Conflicts` | property `as` | Other running tools that configure Logitech devices |
+| `Conflicts` | property `as` | Other running tools that configure Logitech devices, looked for each time a mouse connects |
 | `ConfigPath` | property `s` | |
 | `ConfigError` | property `s` | Why the config file could not be loaded; empty when it loaded. Meanwhile the last settings that loaded stay in use, or none if it never loaded |
 | `Version` | property `s` | |
@@ -19,6 +19,9 @@
 | `ReportFocus(window a{ss})` | method | Report the focused window. Keys are `app-id`, `title` and `exe`, all optional; other keys are ignored. See [profiles.md](profiles.md) |
 
 ## `io.github.gingerbreadfork.Familiar.Device1` at `/io/github/gingerbreadfork/Familiar/devices/d<unit-id>`
+
+Take the paths from `Devices`. A mouse that reports no unit ID gets a path
+made from its hidraw node and slot instead.
 
 | Member | Type | |
 |---|---|---|

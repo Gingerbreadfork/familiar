@@ -131,6 +131,12 @@ nearest end of it.
 ## While the screen is locked
 
 Nothing is sent while the session is locked, and anything held is let go.
+That includes smooth scrolling and a thumb wheel mode, so the wheels rest too.
+
+The daemon learns that the session is locked from the login service, which
+GNOME and KDE Plasma tell when they lock. A screen locker that does not tell
+it is not noticed, and bindings keep working behind it.
+`loginctl show-session auto -p LockedHint` shows what the daemon sees.
 
 ## When something does not work
 

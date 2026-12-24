@@ -62,7 +62,8 @@ An action can be a keyboard shortcut, a media key, a mouse button, a shell
 command, a pointer speed, a switch to another computer or a haptic pattern.
 A button set to another mouse button is remapped inside the mouse, so the
 click comes straight from the mouse. Nothing is sent while the screen is
-locked. See [docs/buttons.md](docs/buttons.md), and
+locked, on desktops that report the lock. See
+[docs/buttons.md](docs/buttons.md), and
 [docs/profiles.md](docs/profiles.md) for bindings that change with the
 program in front of you.
 
@@ -190,7 +191,7 @@ session starts the target (for example through uwsm), or until you run
 `systemctl --user start familiard` from its startup commands. `familiar doctor`
 checks this.
 
-If Solaar or Logi Options+ is running it may change settings back.
+If Solaar, logiops or Mouser is running it may change settings back.
 `familiar status` warns when it sees one.
 
 ## The config file
@@ -244,7 +245,7 @@ familiar doctor                   # check the installation and say how to fix it
 familiar diagnostics              # one file for bug reports, sent nowhere
 familiar reload                   # reread the config now
 familiar check                    # look for mistakes in the config file
-familiar list                     # receivers and paired devices
+familiar list                     # receivers and the devices that answer
 familiar dump                     # identity, features, every readable setting
 familiar events --divert gesture --raw-xy --thumb
 ```
@@ -253,9 +254,11 @@ Shell completions for bash, zsh and fish and a manual page come with the
 packages; `familiar completions zsh` prints a script for setups they do not
 cover, such as zsh on a source install.
 
-When `familiard` is running, `get`, `set`, `haptic` and `host` go through it.
-`--direct` talks to the device instead; the daemon will then put its own
-settings back the next time the device reconnects.
+When `familiard` is running, commands that read or change the mouse go
+through it: `status`, `get`, `set`, `diff`, `haptic` with a name, `host`,
+`bind`, `profile` and `reload`. `--direct` talks to the device instead; the
+daemon will then put its own settings back the next time the device
+reconnects.
 
 `events` temporarily routes the named controls to HID++ and prints what the
 mouse sends; everything is restored on exit. `--json` prints one object per
