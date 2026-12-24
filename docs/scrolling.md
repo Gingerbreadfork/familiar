@@ -21,7 +21,8 @@ hi-res mode and sends hi-res scroll events, so pages move in small steps
 rather than whole notches. Programs that only understand whole notches still
 get one per notch. Over a Logi Bolt receiver this is the only way to get
 hi-res scrolling on Linux today, since the kernel does not drive the
-receiver. `speed` scales the distance.
+receiver. `speed` scales the distance, and is kept between 0.1 and 10 for
+both wheels.
 
 Ratchet or free spin, SmartShift and torque are device settings and work the
 same either way; see `familiar set`.
