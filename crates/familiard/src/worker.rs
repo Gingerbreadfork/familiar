@@ -568,6 +568,10 @@ impl Worker {
             match msg {
                 Msg::Command(Command::Shutdown) => {
                     for (index, slot) in self.slots.iter_mut().filter(|(_, s)| s.online && !s.ignored) {
+                        // A shift still held would otherwise outlast the daemon.
+                        if let Some(before) = slot.dpi_before_shift.take() {
+                            let _ = dpi::set(&mut slot.device, 0, before);
+                        }
                         // One lost reply must not leave buttons dead once nobody is listening.
                         let _ = undivert(*index, &mut slot.device, &slot.controls)
                             || undivert(*index, &mut slot.device, &slot.controls);
@@ -690,6 +694,15 @@ impl Worker {
         let want = config.settings_for(&slot.identity);
         let applied = settings::apply_cached(&mut slot.device, &want, &mut slot.cache);
         let latency = since.map(|t| t.elapsed());
+        // A DPI shift cut short when the mouse went away ends here. The
+        // config's own DPI, when it sets one and it took, is in place already.
+        let dpi_in_place = want.dpi.is_some() && !applied.errors.iter().any(|(name, _)| *name == "dpi");
+        if let Some(before) = slot.dpi_before_shift.take()
+            && !dpi_in_place
+            && let Err(e) = dpi::set(&mut slot.device, 0, before)
+        {
+            warn!(index, "could not put the DPI back after a shift: {e}");
+        }
         errors.extend(errors_to_strings(applied.errors));
         if repeat {
             debug!(index, "another notice of the same reconnect");
@@ -886,6 +899,12 @@ impl Worker {
             let started = Instant::now();
             let applied = settings::apply_cached(&mut slot.device, want, &mut slot.cache);
             debug!(index, ms = started.elapsed().as_millis() as u64, "settings applied");
+            // A DPI set during a shift is the one to go back to when the shift ends.
+            if let (Some(dpi), Some(before)) = (want.dpi, slot.dpi_before_shift.as_mut())
+                && !applied.errors.iter().any(|(name, _)| *name == "dpi")
+            {
+                *before = dpi;
+            }
             Ok((settings::read(&mut slot.device), errors_to_strings(applied.errors), slot.button_errors.clone()))
         })?;
         let reported: Vec<String> = standing.into_iter().chain(errors.iter().cloned()).collect();
@@ -2119,6 +2138,71 @@ mod tests {
             r.sim.press(0x0053);
             r.sim.release(0x0053);
             assert_eq!(&r.keys(2).await[1..], &[(k("BTN_LEFT"), false)]);
+            r.stop().await;
+        }
+
+        /// Waits until the simulated mouse is at `want` DPI, and returns where it is.
+        async fn dpi_reaches(r: &Rig, want: u16) -> u16 {
+            for _ in 0..200 {
+                if r.sim.state().dpi == want {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            r.sim.state().dpi
+        }
+
+        /// Sets the DPI as `familiar set` would, without the config knowing.
+        async fn set_dpi(r: &Rig, dpi: u16) {
+            let (reply, set) = oneshot::channel();
+            let settings = DeviceSettings { dpi: Some(dpi), ..Default::default() };
+            r.worker.send(Command::Set { index: 2, settings, reply });
+            set.await.unwrap().unwrap();
+        }
+
+        #[tokio::test]
+        async fn a_dpi_shift_ends_when_the_mouse_goes_away_or_the_daemon_stops() {
+            let mut r = rig("[profile.default.buttons]\nback = \"dpi-shift:400\"\n").await;
+            set_dpi(&r, 1600).await;
+            r.sim.press(0x0053);
+            assert_eq!(dpi_reaches(&r, 400).await, 400);
+
+            r.sim.disconnect();
+            while !matches!(next(&mut r.updates).await, Update::Offline { .. }) {}
+            // Answered after the release the engine sent when the mouse went away.
+            let (done, wait) = oneshot::channel();
+            let config = Arc::new(toml::from_str("[profile.default.buttons]\nback = \"dpi-shift:400\"\n").unwrap());
+            r.worker.send(Command::Configure { config, profile: "default".into(), done: Some(done) });
+            wait.await.unwrap().unwrap();
+            r.sim.reconnect();
+            while !matches!(next(&mut r.updates).await, Update::Online { .. }) {}
+            assert_eq!(dpi_reaches(&r, 1600).await, 1600, "back at the DPI from before the shift");
+            r.stop().await;
+
+            let r = rig("[profile.default.buttons]\nback = \"dpi-shift:400\"\n").await;
+            set_dpi(&r, 1600).await;
+            r.sim.press(0x0053);
+            assert_eq!(dpi_reaches(&r, 400).await, 400);
+            let sim = r.sim.clone();
+            r.stop().await;
+            assert_eq!(sim.state().dpi, 1600, "a shift still held does not outlast the daemon");
+        }
+
+        #[tokio::test]
+        async fn a_dpi_shift_goes_back_to_the_dpi_in_use_before_it() {
+            let text = "[device.\"*\"]\ndpi = 1600\n[profile.default.buttons]\nback = \"dpi-shift:400\"\n";
+            let mut r = rig(text).await;
+            set_dpi(&r, 3200).await;
+            r.sim.press(0x0053);
+            assert_eq!(dpi_reaches(&r, 400).await, 400);
+            r.sim.release(0x0053);
+            assert_eq!(dpi_reaches(&r, 3200).await, 3200, "not the config's, which a later choice replaced");
+
+            r.sim.press(0x0053);
+            assert_eq!(dpi_reaches(&r, 400).await, 400);
+            r.configure(&text.replace("1600", "800")).await;
+            r.sim.release(0x0053);
+            assert_eq!(dpi_reaches(&r, 800).await, 800, "a DPI set during the shift is the one it ends at");
             r.stop().await;
         }
 
