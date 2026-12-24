@@ -611,7 +611,11 @@ fn main() -> Result<()> {
         Command::Diagnostics { output } => {
             let path = diagnostics::write(output.as_deref(), cli.path.as_deref(), cli.device)?;
             println!("wrote {}", path.display());
-            println!("It contains your device's unit ID and your config; read it before sharing.");
+            println!(
+                "It holds your device's unit ID, your config with any commands and window titles in it, \
+                 and the daemon's recent log, which names the windows you focused if debug logging was on. \
+                 Read it before sharing."
+            );
             Ok(())
         }
         Command::Events { divert, raw_xy, force_raw_xy, wheel, hires, thumb } => {
