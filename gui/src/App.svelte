@@ -21,7 +21,14 @@
 
 <div class="window">
 	<header class="strip">
-		<button class="brand" onclick={() => app.open(null)}>
+		<button
+			class="brand"
+			onclick={() => {
+				app.open(null);
+				// This button is still there to hold the focus.
+				app.cameFrom = null;
+			}}
+		>
 			<img src={mark} alt="" width="22" height="22" />
 			Familiar
 		</button>

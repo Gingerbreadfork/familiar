@@ -41,6 +41,8 @@
 	let fresh = $state(false);
 	/** Whether the list was last used with the pointer and not the keyboard. */
 	let byPointer = false;
+	/** Set when a list of actions gives way to the picker, which then takes focus. */
+	let focusPicker = false;
 	// One already set stays listed, so the choice shown is the one in use.
 	let kinds = $derived(
 		KINDS.filter((k) => !(momentary && k.id === 'dpi-shift') && !(needed && k.id === 'none') || k.id === kind)
@@ -88,7 +90,14 @@
 	<div class="list">
 		<p class="steps" id={`${id}-list`}><span class="sr">{label}: </span>{describe(list)}</p>
 		<p class="note">Several actions in a row are edited in the settings file.</p>
-		<button class="cap small" aria-describedby={`${id}-list`} onclick={() => (replaced = JSON.stringify(list))}>
+		<button
+			class="cap small"
+			aria-describedby={`${id}-list`}
+			onclick={() => {
+				focusPicker = true;
+				replaced = JSON.stringify(list);
+			}}
+		>
 			Use one action instead
 		</button>
 	</div>
@@ -98,6 +107,11 @@
 		<select
 			{id}
 			value={unset ? '' : kind}
+			{@attach (el) => {
+				if (!focusPicker) return;
+				focusPicker = false;
+				el.focus();
+			}}
 			onpointerdown={() => (byPointer = true)}
 			onkeydown={() => (byPointer = false)}
 			onchange={(e) => pickKind(e.currentTarget.value as Kind)}

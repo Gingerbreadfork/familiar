@@ -6,6 +6,8 @@
 		{ side: 'top', title: 'On top' },
 		{ side: 'under', title: 'Underneath' }
 	] as const;
+	/** Set while a row is given focus by the program and not by the user. */
+	let quiet = false;
 </script>
 
 <div class="overview">
@@ -25,8 +27,16 @@
 							onclick={() => app.open(p.id)}
 							onpointerenter={() => (app.hovered = p.id)}
 							onpointerleave={() => (app.hovered = null)}
-							onfocus={() => (app.hovered = p.id)}
+							onfocus={() => quiet || (app.hovered = p.id)}
 							onblur={() => (app.hovered = null)}
+							{@attach (el) => {
+								if (app.cameFrom !== p.id) return;
+								app.cameFrom = null;
+								// Taking focus back is not pointing at the part, so its tag stays away.
+								quiet = true;
+								el.focus();
+								quiet = false;
+							}}
 						>
 							<span class="name">{p.name}</span>
 							<span class="does" title={app.summary(p.id)}>{app.summary(p.id)}</span>

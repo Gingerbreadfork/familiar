@@ -24,7 +24,16 @@
 		</button>
 	{/if}
 	<header>
-		<h1>{title ?? info?.name}</h1>
+		<h1
+			tabindex="-1"
+			{@attach (el) => {
+				if (!app.wantsFocus) return;
+				app.wantsFocus = false;
+				el.focus();
+			}}
+		>
+			{title ?? info?.name}
+		</h1>
 		{#if where ?? info?.where}<p class="where">{where ?? info?.where}</p>{/if}
 	</header>
 	{#if onMouse && app.device && !app.ready}
@@ -70,6 +79,11 @@
 	header {
 		display: grid;
 		gap: 0.4rem;
+	}
+
+	/* Focused by the program when the sheet opens, so there is no ring to show. */
+	h1:focus {
+		outline: none;
 	}
 
 	h1 {

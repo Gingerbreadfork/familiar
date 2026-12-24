@@ -26,6 +26,10 @@ class AppState {
 	loaded = $state(false);
 	/** The part whose settings are open, or null for the overview. */
 	selected = $state<PartId | null>(null);
+	/** The part whose sheet was just left, so its row in the list takes focus back. */
+	cameFrom: PartId | null = null;
+	/** Set when a sheet is opened by hand, so its heading takes focus. */
+	wantsFocus = false;
 	/** Why the computers could not be read, when they could not. */
 	hostsProblem = $state<string | null>(null);
 	/** The part under the pointer, on the drawing or in a list. */
@@ -193,6 +197,13 @@ class AppState {
 	open(id: PartId | null) {
 		// The row or part that was pointed at goes away without a leave event.
 		this.hovered = null;
+		this.cameFrom = id ? null : this.selected;
+		this.wantsFocus = id !== null && (id !== this.selected || this.about);
+		// A wish that nothing came to take must not move the focus later.
+		setTimeout(() => {
+			this.cameFrom = null;
+			this.wantsFocus = false;
+		});
 		this.about = false;
 		this.selected = id;
 		if (id) this.view = part(id).side;
