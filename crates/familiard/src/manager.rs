@@ -95,6 +95,8 @@ struct Record {
     path: String,
     online: bool,
     battery: Option<battery::Status>,
+    /// The mark the low battery notice was shown at, for this discharge.
+    low_said: Option<u8>,
     state: Published<DeviceState>,
     /// Other endpoints and indices told to leave this device alone.
     ignored: Vec<(PathBuf, u8)>,
@@ -169,11 +171,23 @@ fn one_line(msg: &str) -> String {
     }
 }
 
-/// Whether a battery reading has just dropped to the `low` percentage.
-fn crossed_low(previous: Option<battery::Status>, status: &battery::Status, low: u8) -> bool {
+/// How far above the low mark a battery must climb before it can be called low again.
+const LOW_AGAIN: u8 = 5;
+
+/// Whether to say the battery is low now, at or under the `low` percentage.
+/// `said` remembers the mark it was said at, until the mouse charges, climbs
+/// well clear of the mark or the mark is lowered, so a reading that wobbles
+/// around it is announced once.
+fn low_now(said: &mut Option<u8>, status: &battery::Status, low: u8) -> bool {
     let Some(pct) = status.percent else { return false };
-    let was = previous.and_then(|p| p.percent).unwrap_or(100);
-    low > 0 && !status.is_charging() && pct <= low && was > low
+    if status.is_charging() || pct > low.saturating_add(LOW_AGAIN) || said.is_some_and(|at| low < at) {
+        *said = None;
+    }
+    if status.is_charging() || low == 0 || pct > low || said.is_some() {
+        return false;
+    }
+    *said = Some(low);
+    true
 }
 
 impl Manager {
@@ -389,6 +403,7 @@ impl Manager {
                 path,
                 online: true,
                 battery: None,
+                low_said: None,
                 state,
                 ignored: Vec::new(),
             },
@@ -511,7 +526,7 @@ impl Manager {
         let name = r.identity.name.clone();
         let n = &self.config.notifications;
         let mut notice = None;
-        let low = crossed_low(previous, &status, n.battery_low);
+        let low = low_now(&mut r.low_said, &status, n.battery_low);
         if low {
             notice = Some((format!("{name} battery low"), format!("{}% remaining", status.percent.unwrap_or(0))));
         }
@@ -781,7 +796,7 @@ mod tests {
     }
 
     #[test]
-    fn low_battery_is_noticed_once_on_the_way_down() {
+    fn low_battery_is_said_once_until_it_charges_or_recovers() {
         let at = |percent: u8, charging| battery::Status {
             percent: Some(percent),
             level: battery::Level::Good,
@@ -789,13 +804,23 @@ mod tests {
             external_power: false,
         };
         let down = battery::Charging::Discharging;
-        assert!(crossed_low(None, &at(10, down), 15), "first reading already low");
-        assert!(crossed_low(Some(at(16, down)), &at(15, down), 15));
-        assert!(!crossed_low(Some(at(15, down)), &at(14, down), 15), "already below");
-        assert!(!crossed_low(Some(at(40, down)), &at(30, down), 15));
-        assert!(!crossed_low(Some(at(16, down)), &at(10, battery::Charging::Recharging), 15), "charging");
-        assert!(!crossed_low(Some(at(16, down)), &at(10, down), 0), "turned off");
+        let mut said = None;
+        let mut low = |percent: u8, charging, mark: u8| low_now(&mut said, &at(percent, charging), mark);
+        assert!(!low(40, down, 15));
+        assert!(!low(16, down, 15));
+        assert!(low(15, down, 15), "down to the mark");
+        assert!(!low(14, down, 15), "already said");
+        assert!(!low(16, down, 15) && !low(15, down, 15), "a reading that wobbles is not said again");
+        assert!(!low(10, battery::Charging::Recharging, 15), "charging");
+        assert!(low(10, down, 15), "unplugged while still low");
+        assert!(!low(21, down, 15) && low(15, down, 15), "said again after climbing clear of the mark");
+        assert!(!low(10, down, 0), "turned off");
+        assert!(low(14, down, 15), "turned on again while low");
+        assert!(!low(14, down, 20), "the mark went up, which changes nothing");
+        assert!(!low(13, down, 10) && low(10, down, 10), "said again at a mark that was lowered");
+
+        assert!(low_now(&mut None, &at(10, down), 15), "first reading already low");
         let unknown = battery::Status { percent: None, ..at(0, down) };
-        assert!(!crossed_low(Some(at(16, down)), &unknown, 15));
+        assert!(!low_now(&mut None, &unknown, 15));
     }
 }
