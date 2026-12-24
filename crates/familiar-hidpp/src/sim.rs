@@ -13,10 +13,11 @@ use std::time::{Duration, Instant};
 use crate::transport::{Wake, Writer};
 use crate::{ReportKind, Transport};
 
-const FEATURES: [u16; 10] = [0x0000, 0x0001, 0x0003, 0x0005, 0x1004, 0x2201, 0x1B04, 0x2121, 0x2150, 0x19B0];
+const FEATURES: [u16; 11] = [0x0000, 0x0001, 0x0003, 0x0005, 0x1004, 0x2201, 0x1B04, 0x2121, 0x2150, 0x19B0, 0x1D4B];
 const REPROG_INDEX: u8 = 6;
 const WHEEL_INDEX: u8 = 7;
 const THUMB_INDEX: u8 = 8;
+const WIRELESS_INDEX: u8 = 10;
 
 /// Controls as the MX Master 4 lists them: control ID, the capability flags
 /// from bytes 4 and 8 of `getCidInfo`, group and group mask.
@@ -113,6 +114,7 @@ impl Sim {
     }
 
     /// The mouse comes back having forgotten its settings, as real ones do.
+    /// The receiver reports the link and the mouse then says so itself.
     pub fn reconnect(&self) {
         let index = {
             let mut s = self.state();
@@ -124,6 +126,14 @@ impl Sim {
             s.index
         };
         self.push(vec![0x10, index, 0x41, 0x10, 0x00, 0x42, 0xB0]);
+        self.announce();
+    }
+
+    /// The mouse says it has reconnected, which it does after the receiver has.
+    pub fn announce(&self) {
+        let mut said = vec![0x11, self.state().index, WIRELESS_INDEX, 0x00, 0x01, 0x01, 0x01];
+        said.resize(20, 0);
+        self.push(said);
     }
 
     /// Whether a control is diverted now.

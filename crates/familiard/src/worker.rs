@@ -29,6 +29,8 @@ use crate::input::{InputMsg, WheelCounts};
 const WIRELESS_STATUS: u16 = 0x1D4B;
 const RETRIES: u8 = 4;
 const RETRY_DELAY: Duration = Duration::from_millis(300);
+/// How long after a connect finishes another notice counts as the same reconnect.
+const REPEAT_WINDOW: Duration = Duration::from_millis(500);
 
 pub type Reply<T> = oneshot::Sender<Result<T, String>>;
 
@@ -204,6 +206,12 @@ struct Slot {
     dpi_before_shift: Option<u16>,
     online: bool,
     ignored: bool,
+    /// When the last connect finished.
+    settled: Option<Instant>,
+    /// The settings and errors last reported to the manager.
+    reported: Option<(DeviceSettings, Vec<String>)>,
+    /// Whether the battery has been read since the device last came online.
+    battery_seen: bool,
 }
 
 /// Feature IDs by (device index, feature index) for events that go to the input engine.
@@ -538,7 +546,8 @@ impl Worker {
         });
     }
 
-    /// Identifies a device if needed, applies its settings and reports it online.
+    /// Identifies a device if needed, applies its settings and reports it online,
+    /// or only what changed when this is another notice of the same reconnect.
     /// `attempt` is set when the device is expected to be there, so a failed ping
     /// is retried a few times without blocking this thread. `since` is when the
     /// device announced itself, for measuring how quickly it was ready.
@@ -610,6 +619,9 @@ impl Worker {
                         dpi_before_shift: None,
                         online: false,
                         ignored: false,
+                        settled: None,
+                        reported: None,
+                        battery_seen: false,
                     })
                 }
                 Err(err) => {
@@ -623,6 +635,9 @@ impl Worker {
                 }
             },
         };
+        // The receiver and the mouse both announce a reconnect. The second notice
+        // is applied too, since the mouse may have reset, but is not a new reconnect.
+        let repeat = slot.online && slot.settled.is_some_and(|at| at.elapsed() < REPEAT_WINDOW);
         // Leftovers from a crashed program go first, so they cannot undo our own diversion.
         if !slot.undiverted {
             slot.undiverted = true;
@@ -636,6 +651,24 @@ impl Worker {
         let applied = settings::apply_cached(&mut slot.device, &want, &mut slot.cache);
         let latency = since.map(|t| t.elapsed());
         errors.extend(errors_to_strings(applied.errors));
+        if repeat {
+            debug!(index, "another notice of the same reconnect");
+            if !slot.battery_seen
+                && let Ok(status) = battery::status(&mut slot.device)
+            {
+                slot.battery_seen = true;
+                let _ = self.updates.send(Update::Battery { endpoint: self.endpoint.clone(), index, status });
+            }
+            let now = (settings::read(&mut slot.device), errors);
+            slot.settled = Some(Instant::now());
+            if slot.reported.as_ref() != Some(&now) {
+                let (settings, errors) = now.clone();
+                slot.reported = Some(now);
+                let _ =
+                    self.updates.send(Update::Settings { endpoint: self.endpoint.clone(), index, settings, errors });
+            }
+            return;
+        }
         for e in &errors {
             warn!(index, "setting not applied: {e}");
         }
@@ -652,10 +685,14 @@ impl Worker {
             latency,
         });
         // Everything not needed to get the device right is read afterwards.
+        slot.battery_seen = false;
         if let Ok(status) = battery::status(&mut slot.device) {
+            slot.battery_seen = true;
             let _ = self.updates.send(Update::Battery { endpoint: self.endpoint.clone(), index, status });
         }
         let settings = settings::read(&mut slot.device);
+        slot.settled = Some(Instant::now());
+        slot.reported = Some((settings.clone(), errors.clone()));
         let _ = self.updates.send(Update::Settings { endpoint: self.endpoint.clone(), index, settings, errors });
     }
 
@@ -683,6 +720,7 @@ impl Worker {
         let Some(slot) = self.slots.get_mut(&index) else { return };
         let settings = settings::read(&mut slot.device);
         let errors = slot.button_errors.clone();
+        slot.reported = Some((settings.clone(), errors.clone()));
         let _ = self.updates.send(Update::Settings { endpoint: self.endpoint.clone(), index, settings, errors });
     }
 
@@ -813,7 +851,10 @@ impl Worker {
             debug!(index, ms = started.elapsed().as_millis() as u64, "settings applied");
             Ok((settings::read(&mut slot.device), errors_to_strings(applied.errors), slot.button_errors.clone()))
         })?;
-        let reported = standing.into_iter().chain(errors.iter().cloned()).collect();
+        let reported: Vec<String> = standing.into_iter().chain(errors.iter().cloned()).collect();
+        if let Some(slot) = self.slots.get_mut(&index) {
+            slot.reported = Some((current.clone(), reported.clone()));
+        }
         let _ = updates.send(Update::Settings { endpoint, index, settings: current.clone(), errors: reported });
         if errors.is_empty() { Ok(current) } else { Err(errors.join("; ")) }
     }
@@ -856,6 +897,9 @@ impl Worker {
                         warn!(index, "setting not applied: {e}");
                     }
                     slot.button_errors = errors.clone();
+                    if let Some((_, reported)) = &mut slot.reported {
+                        reported.clone_from(&errors);
+                    }
                     let _ = self.updates.send(Update::ButtonErrors { endpoint: self.endpoint.clone(), index, errors });
                 }
                 if let Some(done) = done {
@@ -998,6 +1042,65 @@ mod tests {
         assert_eq!(sim.state().dpi, 800);
         assert!(matches!(next(&mut urx).await, Update::Settings { .. }));
 
+        tokio::task::spawn_blocking(move || h.stop()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn both_notices_of_a_reconnect_are_reported_once() {
+        let (sim, transport) = Sim::receiver(2);
+        let (utx, mut urx) = unbounded_channel();
+        let h = spawn_with(Box::new(transport), "/dev/sim".into(), true, config(1600), "default".into(), utx, None)
+            .unwrap();
+        while !matches!(next(&mut urx).await, Update::Settings { .. }) {}
+        sim.disconnect();
+        assert!(matches!(next(&mut urx).await, Update::Offline { .. }));
+
+        sim.reconnect();
+        assert!(matches!(next(&mut urx).await, Update::Online { .. }));
+        assert!(matches!(next(&mut urx).await, Update::Battery { .. }));
+        assert!(matches!(next(&mut urx).await, Update::Settings { .. }));
+        settled(&h).await;
+        assert!(matches!(next(&mut urx).await, Update::Settings { .. }), "only the report asked for just now");
+        assert!(urx.try_recv().is_err());
+        tokio::task::spawn_blocking(move || h.stop()).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_later_notice_puts_right_a_mouse_that_reset_in_between() {
+        let config = Arc::new(
+            toml::from_str("[device.\"*\"]\ndpi = 1600\n[profile.default.buttons]\nback = \"none\"\n").unwrap(),
+        );
+        let (sim, transport) = Sim::receiver(2);
+        let (utx, mut urx) = unbounded_channel();
+        let h = spawn_with(Box::new(transport), "/dev/sim".into(), true, config, "default".into(), utx, None).unwrap();
+        while !matches!(next(&mut urx).await, Update::Settings { .. }) {}
+        assert!(sim.diverted(0x0053));
+
+        {
+            let mut s = sim.state();
+            s.dpi = DEFAULT_DPI;
+            s.reporting.clear();
+        }
+        sim.announce();
+        for _ in 0..200 {
+            if sim.state().dpi == 1600 && sim.diverted(0x0053) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(sim.state().dpi, 1600);
+        assert!(sim.diverted(0x0053));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(urx.try_recv().is_err(), "what clients were told still holds");
+
+        // Something the config does not set changed too, so clients are told.
+        sim.state().wheel_mode = 0x04;
+        sim.announce();
+        match next(&mut urx).await {
+            Update::Settings { settings, .. } => assert_eq!(settings.wheel_invert, Some(true)),
+            other => panic!("expected settings, got {other:?}"),
+        }
+        assert!(urx.try_recv().is_err(), "and it is not a new reconnect");
         tokio::task::spawn_blocking(move || h.stop()).await.unwrap();
     }
 
