@@ -51,9 +51,11 @@
 
 	/** Turns the drawing over: a quarter turn out, then a quarter turn in. */
 	function turn(_node: Element, { delay = 0, out = false }: { delay?: number; out?: boolean }) {
+		// With reduced motion the other side is simply there.
+		const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 		return {
-			delay,
-			duration: 220,
+			delay: still ? 0 : delay,
+			duration: still ? 0 : 220,
 			css: (t: number) => {
 				const angle = (1 - t) * 90 * (out ? -1 : 1);
 				return `transform: perspective(1600px) rotateY(${angle}deg); opacity: ${0.4 + 0.6 * t}`;
