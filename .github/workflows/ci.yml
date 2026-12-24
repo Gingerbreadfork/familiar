@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+# Nothing here writes to the repository.
+permissions:
+  contents: read
+
 jobs:
   linux:
     runs-on: ubuntu-latest
