@@ -125,7 +125,8 @@ enum Command {
     Undivert,
     /// Print device events. Diverted controls are restored on exit.
     Events {
-        /// Control to divert, by name such as gesture, haptic or back, or by hex CID. Repeatable.
+        /// Control to divert, by name such as gesture, haptic or back, or by its ID as
+        /// four hex digits or after 0x. Repeatable.
         #[arg(long)]
         divert: Vec<String>,
         /// Also report raw pointer movement while a diverted control is held.
@@ -151,11 +152,18 @@ enum Command {
     Man,
 }
 
+/// A control by name, or by its ID as four hex digits or after `0x`.
 fn parse_control(s: &str) -> Result<u16> {
     if let Some(c) = reprog::control_by_name(s) {
         return Ok(c);
     }
-    u16::from_str_radix(s.trim_start_matches("0x"), 16).map_err(|_| anyhow!("unknown control {s:?}"))
+    let hex = match s.strip_prefix("0x") {
+        Some(rest) => Some(rest),
+        None => Some(s).filter(|s| s.len() == 4),
+    };
+    hex.and_then(|h| u16::from_str_radix(h, 16).ok()).ok_or_else(|| {
+        anyhow!("unknown control {s:?}; controls are {} or a control ID such as 00C3", reprog::CONTROL_NAMES.join(", "))
+    })
 }
 
 fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
@@ -600,5 +608,23 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::Man => Ok(man::render(Cli::command(), &mut std::io::stdout())?),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn controls_are_named_or_given_as_an_id() {
+        assert_eq!(parse_control("back").unwrap(), 0x0053);
+        assert_eq!(parse_control("00C3").unwrap(), 0x00C3);
+        assert_eq!(parse_control("0x1a0").unwrap(), 0x01A0);
+        for name in reprog::CONTROL_NAMES {
+            assert_eq!(reprog::control_name(parse_control(name).unwrap()), Some(name));
+        }
+        let e = parse_control("bac").unwrap_err().to_string();
+        assert!(e.contains("unknown control \"bac\"") && e.contains("haptic"), "{e}");
+        assert!(parse_control("0x").is_err() && parse_control("").is_err());
     }
 }

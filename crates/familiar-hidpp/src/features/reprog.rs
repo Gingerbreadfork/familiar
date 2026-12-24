@@ -45,6 +45,10 @@ pub fn control_name(cid: u16) -> Option<&'static str> {
     })
 }
 
+/// Every name [`control_name`] gives, in control ID order.
+pub const CONTROL_NAMES: [&str; 9] =
+    ["left", "right", "middle", "back", "forward", "gesture", "smartshift", "virtual-gesture", "haptic"];
+
 pub fn control_by_name(name: &str) -> Option<u16> {
     [0x0050, 0x0051, 0x0052, 0x0053, 0x0056, 0x00C3, 0x00C4, 0x00D7, 0x01A0]
         .into_iter()

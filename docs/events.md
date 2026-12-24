@@ -29,8 +29,8 @@ Every line has these fields:
 | `other` | none |
 
 Control names: `left`, `right`, `middle`, `back`, `forward`, `gesture`,
-`smartshift`, `haptic` (the thumb panel), `virtual-gesture`, or a hex control
-ID for anything else.
+`smartshift`, `haptic` (the thumb panel), `virtual-gesture`, or a control ID
+for anything else, as four hex digits or after `0x`: `00C3` or `0xc3`.
 
 Example:
 
