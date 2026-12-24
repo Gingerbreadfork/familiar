@@ -1,3 +1,8 @@
+<script lang="ts" module>
+	// The strength to restore when tapping back is switched on again.
+	let lastStrength = '60';
+</script>
+
 <script lang="ts">
 	import BindingEditor from './BindingEditor.svelte';
 	import Sheet from './Sheet.svelte';
@@ -44,7 +49,10 @@
 			hint="The panel answers a press, and buttons or scripts can make it tap."
 			checked={on}
 			disabled={offline}
-			onchange={(v) => app.setting('haptic', v ? '60' : '0', 'haptic')}
+			onchange={(v) => {
+				if (!v && on) lastStrength = String(s.haptic);
+				app.setting('haptic', v ? lastStrength : '0', 'haptic');
+			}}
 		/>
 		{#if on}
 			<Scale
