@@ -26,6 +26,8 @@ class AppState {
 	loaded = $state(false);
 	/** The part whose settings are open, or null for the overview. */
 	selected = $state<PartId | null>(null);
+	/** Why the computers could not be read, when they could not. */
+	hostsProblem = $state<string | null>(null);
 	/** The part under the pointer, on the drawing or in a list. */
 	hovered = $state<PartId | null>(null);
 	view = $state<'top' | 'under'>('top');
@@ -56,6 +58,7 @@ class AppState {
 	charging = $derived(CHARGING.has(this.device?.batteryStatus ?? ''));
 
 	#timer: ReturnType<typeof setTimeout> | undefined;
+	#hostsSeq = 0;
 	#updateTimer: ReturnType<typeof setInterval> | undefined;
 	/** Lets a refresh that started before a change drop its stale answer. */
 	#seq = 0;
@@ -172,10 +175,17 @@ class AppState {
 	async loadHosts() {
 		const path = this.ready ? this.device?.path : null;
 		if (!path) return;
+		// Only the answer to the latest question counts.
+		const n = ++this.#hostsSeq;
 		try {
-			this.hosts = await api.hosts(path);
-		} catch {
+			const hosts = await api.hosts(path);
+			if (n !== this.#hostsSeq) return;
+			this.hosts = hosts;
+			this.hostsProblem = null;
+		} catch (e) {
+			if (n !== this.#hostsSeq) return;
 			this.hosts = null;
+			this.hostsProblem = String(e);
 		}
 	}
 

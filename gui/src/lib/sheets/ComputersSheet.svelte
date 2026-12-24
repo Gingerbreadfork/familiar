@@ -63,10 +63,29 @@
 			{/each}
 		</ol>
 		<p class="quiet">Click a name to change it. Switching sends the mouse to that computer straight away.</p>
+	{:else if app.hostsProblem}
+		<p class="quiet" role="status">The mouse did not say which computers it knows.</p>
+		<button class="cap small again" onclick={() => app.loadHosts()}>Ask again</button>
+		<details class="quiet why">
+			<summary>Details</summary>
+			{app.hostsProblem}
+		</details>
+	{:else}
+		<p class="quiet" role="status">Asking the mouse.</p>
 	{/if}
 </Sheet>
 
 <style>
+	.again {
+		justify-self: start;
+	}
+
+	/* An error can hold a long path, and is there to be copied. */
+	.why {
+		overflow-wrap: anywhere;
+		user-select: text;
+	}
+
 	.quiet {
 		color: var(--muted);
 		font-size: var(--t-sm);
