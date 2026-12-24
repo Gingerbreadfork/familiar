@@ -511,7 +511,7 @@ fn cmd_host(cli: &Cli, channel: Option<u8>, rename: Option<&str>) -> Result<()> 
         println!("switched to channel {n}");
         return Ok(());
     }
-    // The daemon numbers channels from 1; the device and the JSON output from 0.
+    // The daemon numbers channels from 1 and the device from 0.
     let listed = via_daemon(cli, async |d| d.device(cli.device).await?.hosts().await.map_err(daemon::clean))?;
     let (current, list) = match listed {
         Some((current, list)) => {
@@ -528,7 +528,11 @@ fn cmd_host(cli: &Cli, channel: Option<u8>, rename: Option<&str>) -> Result<()> 
         }
     };
     if cli.json {
-        return print_json(&list);
+        let hosts: Vec<_> = list
+            .iter()
+            .map(|h| serde_json::json!({ "channel": h.index + 1, "paired": h.paired, "name": h.name }))
+            .collect();
+        return print_json(&serde_json::json!({ "current": current + 1, "hosts": hosts }));
     }
     for h in list {
         let mark = if h.index == current { "*" } else { " " };
