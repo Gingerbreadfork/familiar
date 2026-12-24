@@ -52,7 +52,7 @@
 
 		<aside class="sheet">
 			{#if app.problem}
-				<div class="problem" role="alert">
+				<div class="problem stuck" role="alert">
 					<p>
 						{app.lostService ? 'Familiar lost touch with its background service.' : 'That change did not go through.'}
 						<button onclick={() => (app.problem = null)}>Dismiss</button>
@@ -316,6 +316,22 @@
 		border-left: 3px solid var(--danger);
 		padding: 0.2rem 0 0.2rem 0.75rem;
 		font-size: var(--t-sm);
+	}
+
+	/* A change that failed is said where it can be seen, however far down the sheet is. */
+	.stuck {
+		position: sticky;
+		/* Up into the sheet's padding, so nothing shows above it. */
+		top: -1.1rem;
+		/* Above the slider thumbs, which are raised too. */
+		z-index: 3;
+		background: var(--surface);
+		outline: 0.5rem solid var(--surface);
+	}
+
+	/* What takes focus is not left hidden under the banner. */
+	.sheet:has(.stuck) {
+		scroll-padding-top: 8rem;
 	}
 
 	/* Worth knowing, but nothing is wrong. */
