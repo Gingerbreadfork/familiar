@@ -140,6 +140,25 @@ fn output_problem(e: &io::Error) -> String {
     }
 }
 
+/// Presses keys in order. If one will not go down, lets go of it and the
+/// ones before it, so a failure leaves nothing held.
+fn press_all(output: &mut dyn Output, codes: &[u16]) -> io::Result<()> {
+    for (i, &code) in codes.iter().enumerate() {
+        if let Err(e) = output.key(code, true) {
+            release(output, &codes[..=i]);
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+/// Lets go of keys, the last pressed first.
+fn release(output: &mut dyn Output, codes: &[u16]) {
+    for &code in codes.iter().rev() {
+        let _ = output.key(code, false);
+    }
+}
+
 /// Resolves an evdev name such as `KEY_LEFTCTRL` to its code.
 pub fn key_code(name: &str) -> Option<u16> {
     evdev::KeyCode::from_str(name).ok().map(|k| k.code())
@@ -484,29 +503,23 @@ impl Engine {
             let up = steps > 0;
             match mode {
                 ThumbMode::Volume => {
-                    let k = code(if up { "KEY_VOLUMEUP" } else { "KEY_VOLUMEDOWN" });
-                    self.output.key(k, true)?;
-                    self.output.key(k, false)?;
+                    let k = [code(if up { "KEY_VOLUMEUP" } else { "KEY_VOLUMEDOWN" })];
+                    press_all(self.output.as_mut(), &k)?;
+                    release(self.output.as_mut(), &k);
                 }
                 ThumbMode::Zoom => {
-                    let ctrl = code("KEY_LEFTCTRL");
+                    let ctrl = [code("KEY_LEFTCTRL")];
                     let notch = if up { 1 } else { -1 };
-                    self.output.key(ctrl, true)?;
-                    self.output.rel(&[(REL_WHEEL_HI_RES, notch * HI_RES_PER_NOTCH), (REL_WHEEL, notch)])?;
-                    self.output.key(ctrl, false)?;
+                    press_all(self.output.as_mut(), &ctrl)?;
+                    let turned = self.output.rel(&[(REL_WHEEL_HI_RES, notch * HI_RES_PER_NOTCH), (REL_WHEEL, notch)]);
+                    release(self.output.as_mut(), &ctrl);
+                    turned?;
                 }
                 ThumbMode::Tabs => {
                     let (ctrl, shift, tab) = (code("KEY_LEFTCTRL"), code("KEY_LEFTSHIFT"), code("KEY_TAB"));
-                    self.output.key(ctrl, true)?;
-                    if !up {
-                        self.output.key(shift, true)?;
-                    }
-                    self.output.key(tab, true)?;
-                    self.output.key(tab, false)?;
-                    if !up {
-                        self.output.key(shift, false)?;
-                    }
-                    self.output.key(ctrl, false)?;
+                    let keys = if up { vec![ctrl, tab] } else { vec![ctrl, shift, tab] };
+                    press_all(self.output.as_mut(), &keys)?;
+                    release(self.output.as_mut(), &keys);
                 }
                 ThumbMode::Hscroll | ThumbMode::None => {}
             }
@@ -650,11 +663,9 @@ impl Engine {
                 let mods: Vec<u16> = mods.into_iter().map(|(_, &c)| c).collect();
                 let rest: Vec<u16> = rest.into_iter().map(|(_, &c)| c).collect();
                 let held = if mods.is_empty() || rest.is_empty() { codes } else { mods };
-                for &code in &held {
-                    if let Err(e) = self.output.key(code, true) {
-                        warn!("cannot inject input: {e}");
-                        return;
-                    }
+                if let Err(e) = press_all(self.output.as_mut(), &held) {
+                    warn!("cannot inject input: {e}");
+                    return;
                 }
                 c.held.push(Held::Keys(held.clone()));
                 if held.len() < names.len() {
@@ -704,14 +715,9 @@ impl Engine {
 
     /// Presses keys in order and lets them go in reverse.
     fn tap(&mut self, codes: &[u16]) {
-        for &code in codes {
-            if let Err(e) = self.output.key(code, true) {
-                warn!("cannot inject input: {e}");
-                return;
-            }
-        }
-        for &code in codes.iter().rev() {
-            let _ = self.output.key(code, false);
+        match press_all(self.output.as_mut(), codes) {
+            Ok(()) => release(self.output.as_mut(), codes),
+            Err(e) => warn!("cannot inject input: {e}"),
         }
     }
 
@@ -850,13 +856,15 @@ pub mod testing {
 
     /// Records injected keys and scroll frames instead of sending them
     /// anywhere, and counts how often it was told to get ready. While the
-    /// last field is set, getting ready fails as if `/dev/uinput` were not writable.
+    /// fourth field is set, getting ready fails as if `/dev/uinput` were not
+    /// writable. Pressing the key in the fifth fails.
     #[derive(Clone, Default)]
     pub struct Recorder(
         pub Arc<Mutex<Vec<(u16, bool)>>>,
         pub Arc<Mutex<Vec<Frame>>>,
         pub Arc<AtomicUsize>,
         pub Arc<AtomicBool>,
+        pub Arc<Mutex<Option<u16>>>,
     );
 
     pub type Frame = Vec<(u16, i32)>;
@@ -871,6 +879,9 @@ pub mod testing {
         }
 
         fn key(&mut self, code: u16, down: bool) -> io::Result<()> {
+            if down && *self.4.lock().unwrap() == Some(code) {
+                return Err(io::Error::other("the key would not go down"));
+            }
             self.0.lock().unwrap().push((code, down));
             Ok(())
         }

@@ -2023,6 +2023,23 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn a_key_that_will_not_go_down_leaves_nothing_held() {
+            let keys = Recorder::default();
+            *keys.4.lock().unwrap() = Some(k("KEY_LEFTSHIFT"));
+            let text = "[profile.default.buttons]\nback = \"key:ctrl+shift+t\"\nforward = \"press:ctrl+shift+t\"\n";
+            let r = rig_with(text, keys).await;
+            let let_go = [(k("KEY_LEFTCTRL"), true), (k("KEY_LEFTSHIFT"), false), (k("KEY_LEFTCTRL"), false)];
+            r.sim.press(0x0053);
+            assert_eq!(r.keys(3).await, let_go, "held shortcut");
+            r.sim.release(0x0053);
+            r.sim.press(0x0056);
+            assert_eq!(&r.keys(6).await[3..], &let_go, "shortcut pressed once");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(r.keys.0.lock().unwrap().len(), 6);
+            r.stop().await;
+        }
+
+        #[tokio::test]
         async fn thumb_wheel_volume_and_tap() {
             let r = rig("[profile.default.thumb-wheel]\nmode = \"volume\"\ntap = \"key:f24\"\n").await;
             assert!(r.sim.state().thumb.0, "thumb wheel diverted");
