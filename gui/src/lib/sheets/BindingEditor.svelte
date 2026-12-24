@@ -44,7 +44,7 @@
 	function mainAction(b: BindingView | null): ActionValue | null {
 		if (!b) return null;
 		if (b.kind === 'direct') return b.action;
-		return b.gestures.toggle ?? b.gestures.tap ?? null;
+		return b.gestures.toggle ?? b.gestures.tap ?? b.gestures.hold ?? null;
 	}
 
 	function save(next: BindingView | null) {
@@ -53,7 +53,11 @@
 
 	/** Whether a setup holds gestures that one action cannot stand for. */
 	function several(b: BindingView | null): boolean {
-		return b?.kind === 'gestures' && Object.keys(b.gestures).some((k) => k !== 'tap' && k !== 'toggle');
+		if (b?.kind !== 'gestures') return false;
+		const keys = Object.keys(b.gestures);
+		// A hold that slows the pointer is what one such action becomes as a gesture.
+		if (keys.length === 1 && keys[0] === 'hold' && lasts(b.gestures.hold)) return false;
+		return keys.some((k) => k !== 'tap' && k !== 'toggle');
 	}
 
 	function pickMode(m: Mode) {
@@ -73,9 +77,15 @@
 		const action = mainAction(from);
 		if (!action || action === 'none') return;
 		if (m === 'one') save({ kind: 'direct', action });
-		else if (m === 'gestures') save({ kind: 'gestures', gestures: { tap: action } });
+		// Slowing the pointer lasts while the button is down, so it goes to the hold.
+		else if (m === 'gestures') save({ kind: 'gestures', gestures: { [lasts(action) ? 'hold' : 'tap']: action } });
 		// A toggle holds the action down, so a single press becomes a held key.
 		else save({ kind: 'gestures', gestures: { toggle: held(action) } });
+	}
+
+	/** Whether an action only makes sense while the button stays down. */
+	function lasts(action: ActionValue): boolean {
+		return [action].flat().some((a) => a.startsWith('dpi-shift:'));
 	}
 
 	function held(action: ActionValue): ActionValue {
