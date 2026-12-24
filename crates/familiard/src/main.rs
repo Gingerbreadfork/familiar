@@ -21,6 +21,10 @@ use zbus::fdo::{RequestNameFlags, RequestNameReply};
 use crate::dbus::{ManagerIface, ManagerState, Published};
 use crate::manager::{Event, Manager, Request};
 
+/// Exit status when the mouse is another daemon's to look after. The systemd
+/// unit neither restarts on it nor resets the mouse after it.
+const STAND_DOWN: i32 = 3;
+
 fn parse_args() -> Result<PathBuf> {
     let mut args = std::env::args().skip(1);
     let mut config = Config::default_path();
@@ -71,7 +75,10 @@ async fn main() -> Result<()> {
     let flags = RequestNameFlags::DO_NOT_QUEUE;
     match conn.request_name_with_flags(BUS_NAME, flags).await? {
         RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner => {}
-        _ => bail!("another familiard is already running"),
+        _ => {
+            error!("another familiard is already running");
+            std::process::exit(STAND_DOWN);
+        }
     }
     info!("serving {BUS_NAME}, config {}", config_path.display());
     systemd::notify("READY=1");

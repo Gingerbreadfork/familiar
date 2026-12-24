@@ -7,9 +7,11 @@ After=graphical-session.target
 Type=notify
 NotifyAccess=main
 ExecStart=/usr/bin/familiard
-# Covers a crash or kill, when the daemon could not put the mouse back itself.
-ExecStopPost=-/usr/bin/familiar --direct undivert
+# Puts the mouse back if the daemon could not. Status 3 means the mouse is
+# another daemon's to look after, so then it is left as it is.
+ExecStopPost=-/bin/sh -c '[ "$$EXIT_STATUS" = 3 ] || exec /usr/bin/familiar --direct undivert'
 Restart=on-failure
+RestartPreventExitStatus=3
 RestartSec=2
 WatchdogSec=30
 
