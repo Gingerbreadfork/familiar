@@ -172,7 +172,8 @@ fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
 }
 
 fn cmd_list(cli: &Cli) -> Result<()> {
-    for ep in discover::endpoints(cli.path.as_deref())? {
+    let (opened, failed) = discover::endpoints_that_open(cli.path.as_deref())?;
+    for ep in opened {
         let kind = if ep.is_receiver() { receiver::name(ep.info.product) } else { "direct" };
         println!(
             "{}  {:04x}:{:04x}  {}  ({kind})",
@@ -190,7 +191,10 @@ fn cmd_list(cli: &Cli) -> Result<()> {
             println!("    index {:>3}  HID++ {}.{}  {name}", d.index, d.protocol.0, d.protocol.1);
         }
     }
-    Ok(())
+    for e in &failed {
+        eprintln!("{e:#}");
+    }
+    if failed.is_empty() { Ok(()) } else { bail!("some devices could not be opened") }
 }
 
 fn cmd_dump(cli: &Cli, research: bool) -> Result<()> {
@@ -543,19 +547,39 @@ fn cmd_host(cli: &Cli, channel: Option<u8>, rename: Option<&str>) -> Result<()> 
 }
 
 fn cmd_undivert(cli: &Cli) -> Result<()> {
-    let mut failed = false;
-    for ep in discover::endpoints(cli.path.as_deref())? {
+    let (opened, unopened) = discover::endpoints_that_open(cli.path.as_deref())?;
+    let mut failed = !unopened.is_empty();
+    for e in &unopened {
+        eprintln!("{e:#}");
+    }
+    let mut found = false;
+    let mut cleared_a_mouse = false;
+    for ep in opened {
         for d in ep.devices.iter().filter(|d| d.wanted(cli.device)) {
+            found = true;
             let mut dev = Device::new(ep.link.clone() as Arc<dyn Exchange>, d.index);
             match familiar_core::diversion::clear(&mut dev) {
                 Ok(c) if c.is_empty() => println!("{} index {}: nothing diverted", ep.info.path.display(), d.index),
-                Ok(c) => println!("{} index {}: cleared {}", ep.info.path.display(), d.index, c.join(", ")),
+                Ok(c) => {
+                    cleared_a_mouse |= d.pointer;
+                    println!("{} index {}: cleared {}", ep.info.path.display(), d.index, c.join(", "))
+                }
                 Err(e) => {
                     eprintln!("{} index {}: {e}", ep.info.path.display(), d.index);
                     failed = true;
                 }
             }
         }
+    }
+    if !found && unopened.is_empty() {
+        println!("no mouse answered; it may be asleep, so move the mouse and retry");
+    }
+    // The daemon only looks after mice, and only notices at the next reconnect or reload.
+    if cleared_a_mouse && daemon_running() {
+        eprintln!(
+            "note: familiard is running and has not been told; its buttons stay plain until \
+             the mouse reconnects or you run: familiar reload"
+        );
     }
     if failed { bail!("some devices could not be reset") } else { Ok(()) }
 }

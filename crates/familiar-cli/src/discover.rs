@@ -59,8 +59,8 @@ pub fn open(info: HidrawInfo) -> Result<Endpoint> {
             let mut dev = Device::new(link.clone() as Arc<dyn Exchange>, index);
             let protocol = dev.ping().ok()?;
             // Asked twice before giving up, so one lost reply does not make a keyboard a mouse.
-            let pointer = protocol.0 < 2
-                || info::is_pointer(&mut dev).or_else(|_| info::is_pointer(&mut dev)).unwrap_or(true);
+            let pointer =
+                protocol.0 < 2 || info::is_pointer(&mut dev).or_else(|_| info::is_pointer(&mut dev)).unwrap_or(true);
             Some(Found { index, protocol, pointer })
         })
         .collect();
@@ -69,7 +69,8 @@ pub fn open(info: HidrawInfo) -> Result<Endpoint> {
     Ok(Endpoint { info, link: Arc::new(link), events, devices })
 }
 
-pub fn endpoints(path: Option<&Path>) -> Result<Vec<Endpoint>> {
+/// The hidraw nodes to talk to: the one at `path`, or every Logitech HID++ one.
+fn nodes(path: Option<&Path>) -> Result<Vec<HidrawInfo>> {
     let infos = match path {
         Some(p) => vec![hidpp_hidraw::info(p).with_context(|| format!("{} is not a hidraw node", p.display()))?],
         None => hidpp_hidraw::enumerate().context("listing hidraw devices")?,
@@ -77,7 +78,25 @@ pub fn endpoints(path: Option<&Path>) -> Result<Vec<Endpoint>> {
     if infos.is_empty() {
         bail!("no Logitech HID++ device found; is the receiver plugged in and is /dev/hidraw* readable?");
     }
-    infos.into_iter().map(open).collect()
+    Ok(infos)
+}
+
+pub fn endpoints(path: Option<&Path>) -> Result<Vec<Endpoint>> {
+    nodes(path)?.into_iter().map(open).collect()
+}
+
+/// Every endpoint that opens, and why each of the others did not, for
+/// commands that act on all of them and should not stop at the first failure.
+pub fn endpoints_that_open(path: Option<&Path>) -> Result<(Vec<Endpoint>, Vec<anyhow::Error>)> {
+    let mut opened = Vec::new();
+    let mut failed = Vec::new();
+    for info in nodes(path)? {
+        match open(info) {
+            Ok(ep) => opened.push(ep),
+            Err(e) => failed.push(e),
+        }
+    }
+    Ok((opened, failed))
 }
 
 pub struct Selected {
