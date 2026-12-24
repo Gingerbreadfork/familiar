@@ -18,25 +18,28 @@ pub type Cleared = Vec<String>;
 /// Clears diversion on every control, the wheel and the thumb wheel. Returns
 /// what was diverted before. Features the device lacks are skipped.
 pub fn clear(dev: &mut impl Requester) -> Result<Cleared, Error> {
-    let mut cleared = Vec::new();
-    match reprog::controls(dev) {
-        Ok(controls) => {
-            for c in controls.iter().filter(|c| c.has(reprog::caps::DIVERTABLE) || c.has(reprog::caps::REPROGRAMMABLE))
-            {
-                let r = reprog::reporting(dev, c.cid)?;
-                let name = reprog::control_name(c.cid).map(str::to_string).unwrap_or(format!("{:04X}", c.cid));
-                if r.flags & CONTROL_FLAGS != 0 {
-                    reprog::set_reporting(dev, c.cid, 0, r.flags & CONTROL_FLAGS)?;
-                    cleared.push(name.clone());
-                }
-                if r.remapped_to != c.cid {
-                    reprog::remap(dev, c.cid, c.cid)?;
-                    cleared.push(format!("{name} remap"));
-                }
-            }
-        }
-        Err(Error::Unsupported(_)) => {}
+    let controls = match reprog::controls(dev) {
+        Ok(controls) => controls,
+        Err(Error::Unsupported(_)) => Vec::new(),
         Err(e) => return Err(e),
+    };
+    clear_known(dev, &controls)
+}
+
+/// As [`clear`], for a device whose controls have been read already.
+pub fn clear_known(dev: &mut impl Requester, controls: &[reprog::Control]) -> Result<Cleared, Error> {
+    let mut cleared = Vec::new();
+    for c in controls.iter().filter(|c| c.has(reprog::caps::DIVERTABLE) || c.has(reprog::caps::REPROGRAMMABLE)) {
+        let r = reprog::reporting(dev, c.cid)?;
+        let name = reprog::control_name(c.cid).map(str::to_string).unwrap_or(format!("{:04X}", c.cid));
+        if r.flags & CONTROL_FLAGS != 0 {
+            reprog::set_reporting(dev, c.cid, 0, r.flags & CONTROL_FLAGS)?;
+            cleared.push(name.clone());
+        }
+        if r.remapped_to != c.cid {
+            reprog::remap(dev, c.cid, c.cid)?;
+            cleared.push(format!("{name} remap"));
+        }
     }
     match hires_wheel::mode(dev) {
         Ok(m) if m.diverted => {

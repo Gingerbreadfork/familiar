@@ -1,7 +1,7 @@
 //! Device identity: firmware (`0x0003`), name and kind (`0x0005`), friendly name (`0x0007`).
 
 use super::be16;
-use crate::{Error, FeatureError, Requester};
+use crate::{Error, Requester};
 
 pub const FW_VERSION: u16 = 0x0003;
 pub const NAME: u16 = 0x0005;
@@ -112,10 +112,9 @@ impl Kind {
 
 /// What the device says it is, or `None` when it has no way to say.
 pub fn known_kind(dev: &mut impl Requester) -> Result<Option<Kind>, Error> {
-    use FeatureError as F;
     match kind(dev) {
         Ok(k) => Ok(Some(k)),
-        Err(Error::Unsupported(_) | Error::Feature(F(F::INVALID_FUNCTION | F::UNSUPPORTED))) => Ok(None),
+        Err(e) if e.is_refusal() => Ok(None),
         Err(e) => Err(e),
     }
 }

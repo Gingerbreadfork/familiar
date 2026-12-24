@@ -162,7 +162,7 @@ pub enum Update {
 pub(crate) enum Msg {
     Command(Command),
     Link(Incoming),
-    Retry { index: u8, attempt: u8, since: Instant },
+    Retry { index: u8, attempt: u8, since: Option<Instant> },
 }
 
 /// The manager's handle on a running worker.
@@ -302,25 +302,46 @@ pub fn spawn_with(
     Ok(Handle { tx, thread: Some(thread) })
 }
 
-/// Who a device is, and its feature IDs by feature index.
+/// What is read from a device once, when it is first seen.
 struct Identified {
     identity: Identity,
+    /// Feature IDs by feature index, for the features whose events are handled.
     features: HashMap<u8, u16>,
+    controls: Vec<reprog::Control>,
+    counts: WheelCounts,
 }
 
-/// Reads who a device is and which features it has. A device that is not a
-/// mouse gives back its kind and is not read any further.
+/// The features whose events the worker or the input engine act on.
+const EVENT_FEATURES: [u16; 5] = [battery::ID, WIRELESS_STATUS, reprog::ID, hires_wheel::ID, thumb_wheel::ID];
+
+/// A reading the device may not offer: `None` when it says it cannot give it.
+fn optional<T>(read: Result<T, Error>) -> Result<Option<T>, Error> {
+    match read {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.is_refusal() => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Reads who a device is and what it has. A device that is not a mouse gives
+/// back its kind and is not read any further. A reading that fails is an
+/// error, so a device is never kept half known.
 fn identify(dev: &mut Device) -> Result<Result<Identified, info::Kind>, Error> {
     if let Some(kind) = info::known_kind(dev)?
         && !kind.is_pointer()
     {
         return Ok(Err(kind));
     }
-    let features: HashMap<u8, u16> = dev.enumerate()?.into_iter().map(|e| (e.slot.index, e.id)).collect();
-    let name = info::name(dev).unwrap_or_default();
+    let mut features = HashMap::new();
+    for id in EVENT_FEATURES {
+        if let Some(slot) = dev.feature(id)? {
+            features.insert(slot.index, id);
+        }
+    }
+    let name = optional(info::name(dev))?.unwrap_or_default();
     let mut models: Vec<String> = Vec::new();
     let mut unit_id = String::new();
-    if let Ok(ids) = info::ids(dev) {
+    if let Some(ids) = optional(info::ids(dev))? {
         unit_id = ids.unit_id;
         for (_, m) in ids.transports {
             if !models.contains(&m) {
@@ -328,15 +349,33 @@ fn identify(dev: &mut Device) -> Result<Result<Identified, info::Kind>, Error> {
             }
         }
     }
-    Ok(Ok(Identified { identity: Identity { unit_id, models, name }, features }))
+    let controls = optional(reprog::controls(dev))?.unwrap_or_default();
+    let mut counts = WheelCounts::default();
+    if let Some(c) = optional(hires_wheel::capabilities(dev))? {
+        counts.main = c.multiplier.max(1) as u16;
+    }
+    if let Some(t) = optional(thumb_wheel::info(dev))?
+        && t.native_resolution > 0
+    {
+        counts.thumb = (t.diverted_resolution / t.native_resolution).max(1);
+    }
+    Ok(Ok(Identified { identity: Identity { unit_id, models, name }, features, controls, counts }))
 }
 
-/// Puts every control back to plain reporting, logging what was left diverted.
-fn undivert(index: u8, dev: &mut Device) {
-    match diversion::clear(dev) {
-        Ok(cleared) if !cleared.is_empty() => info!(index, "cleared diversion: {}", cleared.join(", ")),
-        Ok(_) => {}
-        Err(e) => warn!(index, "could not clear diversion: {e}"),
+/// Puts every control back to plain reporting, logging what was left
+/// diverted. Returns whether it got through all of them.
+fn undivert(index: u8, dev: &mut Device, controls: &[reprog::Control]) -> bool {
+    match diversion::clear_known(dev, controls) {
+        Ok(cleared) => {
+            if !cleared.is_empty() {
+                info!(index, "cleared diversion: {}", cleared.join(", "));
+            }
+            true
+        }
+        Err(e) => {
+            warn!(index, "could not clear diversion: {e}");
+            false
+        }
     }
 }
 
@@ -522,7 +561,9 @@ impl Worker {
             match msg {
                 Msg::Command(Command::Shutdown) => {
                     for (index, slot) in self.slots.iter_mut().filter(|(_, s)| s.online && !s.ignored) {
-                        undivert(*index, &mut slot.device);
+                        // One lost reply must not leave buttons dead once nobody is listening.
+                        let _ = undivert(*index, &mut slot.device, &slot.controls)
+                            || undivert(*index, &mut slot.device, &slot.controls);
                     }
                     return;
                 }
@@ -533,12 +574,12 @@ impl Worker {
                     let _ = self.updates.send(Update::Gone { endpoint: self.endpoint.clone() });
                     return;
                 }
-                Msg::Retry { index, attempt, since } => self.connect(index, Some(attempt), Some(since)),
+                Msg::Retry { index, attempt, since } => self.connect(index, Some(attempt), since),
             }
         }
     }
 
-    fn schedule_retry(&self, index: u8, attempt: u8, since: Instant) {
+    fn schedule_retry(&self, index: u8, attempt: u8, since: Option<Instant>) {
         let tx = self.tx.clone();
         thread::spawn(move || {
             thread::sleep(RETRY_DELAY);
@@ -548,9 +589,10 @@ impl Worker {
 
     /// Identifies a device if needed, applies its settings and reports it online,
     /// or only what changed when this is another notice of the same reconnect.
-    /// `attempt` is set when the device is expected to be there, so a failed ping
-    /// is retried a few times without blocking this thread. `since` is when the
-    /// device announced itself, for measuring how quickly it was ready.
+    /// `attempt` counts the tries so far when the device is expected to be there.
+    /// A device that answers but cannot be read, or whose ping gets no reply, is
+    /// tried again a few times without blocking this thread. `since` is when the
+    /// device announced a reconnect, for measuring how quickly it was ready.
     fn connect(&mut self, index: u8, attempt: Option<u8>, since: Option<Instant>) {
         if self.others.contains(&index) || self.slots.get(&index).is_some_and(|s| s.ignored) {
             return;
@@ -560,10 +602,12 @@ impl Worker {
             Ok((major, _)) => major,
             Err(e) => {
                 debug!(index, ?attempt, "ping failed: {e}");
-                if let Some(n) = attempt
+                // An empty slot is refused by the receiver; silence is a reply that got lost.
+                let lost = matches!(e, Error::Timeout);
+                if let Some(n) = attempt.or(lost.then_some(0))
                     && n + 1 < RETRIES
                 {
-                    self.schedule_retry(index, n + 1, since.unwrap_or_else(Instant::now));
+                    self.schedule_retry(index, n + 1, since);
                 }
                 return;
             }
@@ -583,9 +627,8 @@ impl Worker {
                     self.others.insert(index);
                     return;
                 }
-                Ok(Ok(Identified { identity, features })) => {
+                Ok(Ok(Identified { identity, features, controls, counts })) => {
                     info!(index, name = %identity.name, unit = %identity.unit_id, "device found");
-                    let controls = reprog::controls(&mut dev).unwrap_or_default();
                     if let Ok(mut r) = self.routes.write() {
                         r.retain(|(i, _), _| *i != index);
                         for (&fi, &id) in &features {
@@ -593,15 +636,6 @@ impl Worker {
                                 r.insert((index, fi), id);
                             }
                         }
-                    }
-                    let mut counts = WheelCounts::default();
-                    if let Ok(c) = hires_wheel::capabilities(&mut dev) {
-                        counts.main = c.multiplier.max(1) as u16;
-                    }
-                    if let Ok(t) = thumb_wheel::info(&mut dev)
-                        && t.native_resolution > 0
-                    {
-                        counts.thumb = (t.diverted_resolution / t.native_resolution).max(1);
                     }
                     e.insert(Slot {
                         device: dev,
@@ -625,11 +659,11 @@ impl Worker {
                     })
                 }
                 Err(err) => {
-                    warn!(index, ?attempt, "could not identify device: {err}");
-                    if let Some(n) = attempt
-                        && n + 1 < RETRIES
-                    {
-                        self.schedule_retry(index, n + 1, since.unwrap_or_else(Instant::now));
+                    // It answered the ping, so it is there and worth asking again.
+                    let n = attempt.unwrap_or(0);
+                    warn!(index, attempt = n, "could not identify device: {err}");
+                    if n + 1 < RETRIES {
+                        self.schedule_retry(index, n + 1, since);
                     }
                     return;
                 }
@@ -640,8 +674,7 @@ impl Worker {
         let repeat = slot.online && slot.settled.is_some_and(|at| at.elapsed() < REPEAT_WINDOW);
         // Leftovers from a crashed program go first, so they cannot undo our own diversion.
         if !slot.undiverted {
-            slot.undiverted = true;
-            undivert(index, &mut slot.device);
+            slot.undiverted = undivert(index, &mut slot.device, &slot.controls);
         }
         // Buttons first: they are what the user notices after a wake.
         let button_errors = apply_buttons(slot, &want, &self.endpoint, index, self.input.as_ref(), &self.tx);
@@ -760,22 +793,19 @@ impl Worker {
         if slot.ignored {
             return;
         }
-        let Some(&feature) = slot.features.get(&p.sub_id) else { return };
         let data = p.payload();
-        match feature {
-            battery::ID => {
+        match slot.features.get(&p.sub_id) {
+            Some(&battery::ID) => {
                 let status = battery::Status::parse(data);
                 let _ = self.updates.send(Update::Battery { endpoint: self.endpoint.clone(), index, status });
             }
-            WIRELESS_STATUS if p.function() == 0 && data[0] == 1 => {
+            Some(&WIRELESS_STATUS) if p.function() == 0 && data[0] == 1 => {
                 debug!(index, "device reports reconnection");
                 self.connect(index, Some(0), Some(Instant::now()));
             }
-            _ => {
-                if !slot.online {
-                    self.connect(index, Some(0), Some(Instant::now()));
-                }
-            }
+            // Any other event from a device thought to be away shows that it is back.
+            _ if p.sub_id < 0x40 && !slot.online => self.connect(index, Some(0), Some(Instant::now())),
+            _ => {}
         }
     }
 
@@ -1268,6 +1298,8 @@ mod tests {
         unplugged: Arc<AtomicBool>,
         /// Set to make the next write never arrive.
         lose: Arc<AtomicBool>,
+        /// The feature index and function of a request to lose once.
+        lose_request: Arc<std::sync::Mutex<Option<(u8, u8)>>>,
     }
 
     impl Cable {
@@ -1278,6 +1310,11 @@ mod tests {
         fn lose_next_write(&self) {
             self.lose.store(true, Ordering::SeqCst);
         }
+
+        /// Loses the next request to this function of the feature at this index.
+        fn lose_request(&self, feature_index: u8, function: u8) {
+            *self.lose_request.lock().unwrap() = Some((feature_index, function));
+        }
     }
 
     struct Cabled<T>(T, Cable);
@@ -1286,9 +1323,13 @@ mod tests {
 
     impl hidpp::Writer for CabledWriter {
         fn write(&mut self, report: &[u8]) -> std::io::Result<()> {
-            if self.1.lose.swap(false, Ordering::SeqCst) {
+            let asked = (report[2], report[3] >> 4);
+            let mut wanted = self.1.lose_request.lock().unwrap();
+            if self.1.lose.swap(false, Ordering::SeqCst) || *wanted == Some(asked) {
+                *wanted = None;
                 return Ok(());
             }
+            drop(wanted);
             self.0.write(report)
         }
     }
@@ -1352,6 +1393,56 @@ mod tests {
             }
         }
         tokio::task::spawn_blocking(move || h.stop()).await.unwrap();
+    }
+
+    /// Starts a worker that loses its first request to one function of the
+    /// simulated mouse, and returns how the mouse was registered once online.
+    async fn identity_after_losing(feature_index: u8, function: u8) -> Identity {
+        let config: Arc<Config> = Arc::new(toml::from_str("[profile.default.buttons]\nback = \"none\"\n").unwrap());
+        let (sim, transport) = Sim::receiver(2);
+        let cable = Cable::default();
+        cable.lose_request(feature_index, function);
+        let (utx, mut urx) = unbounded_channel();
+        let h = spawn_with(
+            Box::new(Cabled(transport, cable.clone())),
+            "/dev/sim".into(),
+            true,
+            config,
+            "default".into(),
+            utx,
+            None,
+        )
+        .unwrap();
+        let identity = loop {
+            if let Update::Online { identity, errors, latency, .. } = next(&mut urx).await {
+                assert!(errors.is_empty(), "{errors:?}");
+                assert!(latency.is_none(), "trying again at startup is not a reconnect");
+                break identity;
+            }
+        };
+        assert!(cable.lose_request.lock().unwrap().is_none(), "the request was sent, and lost");
+        assert!(sim.diverted(0x0053), "its buttons are known, so the binding is in place");
+        tokio::task::spawn_blocking(move || h.stop()).await.unwrap();
+        identity
+    }
+
+    // The simulated mouse has its firmware IDs at feature index 2, its
+    // controls at 6 and its wheel at 7.
+    #[tokio::test]
+    async fn a_reply_lost_while_reading_who_it_is_does_not_leave_it_half_known() {
+        let identity = identity_after_losing(2, 0).await;
+        assert_eq!((identity.unit_id.as_str(), identity.name.as_str()), ("1A2B3C4D", "Sim Master"));
+        assert_eq!(identity.models, ["B042"]);
+    }
+
+    #[tokio::test]
+    async fn a_reply_lost_while_reading_its_buttons_does_not_leave_it_without_any() {
+        assert_eq!(identity_after_losing(6, 1).await.unit_id, "1A2B3C4D");
+    }
+
+    #[tokio::test]
+    async fn a_reply_lost_while_reading_its_wheel_is_asked_for_again() {
+        assert_eq!(identity_after_losing(7, 0).await.unit_id, "1A2B3C4D");
     }
 
     #[test]

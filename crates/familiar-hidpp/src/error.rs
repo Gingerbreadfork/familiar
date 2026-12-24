@@ -24,6 +24,18 @@ pub enum Error {
     Invalid(String),
 }
 
+impl Error {
+    /// Whether the device answered and said no, so asking again will not help.
+    /// A missing reply, a busy device and a receiver error may all pass.
+    pub fn is_refusal(&self) -> bool {
+        match self {
+            Error::Unsupported(_) => true,
+            Error::Feature(e) => e.0 != FeatureError::BUSY,
+            _ => false,
+        }
+    }
+}
+
 /// HID++ 2.0 error code, sent as a reply with feature index `0xFF`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FeatureError(pub u8);
