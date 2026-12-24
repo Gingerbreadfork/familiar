@@ -17,9 +17,11 @@
 		placeholder?: string;
 		/** The trigger is never held down, so actions that last while it is are not offered. */
 		momentary?: boolean;
+		/** Doing nothing is not offered, where another control stands for it. */
+		needed?: boolean;
 	}
 
-	let { value, label, onchange, holdable = false, placeholder, momentary = false }: Props = $props();
+	let { value, label, onchange, holdable = false, placeholder, momentary = false, needed = false }: Props = $props();
 
 	const id = $props.id();
 	/** A list is shown in words; picking an action replaces it. */
@@ -38,7 +40,9 @@
 	/** True just after choosing a keyboard shortcut, so the keys can be pressed straight away. */
 	let fresh = $state(false);
 	// One already set stays listed, so the choice shown is the one in use.
-	let kinds = $derived(momentary ? KINDS.filter((k) => k.id !== 'dpi-shift' || kind === 'dpi-shift') : KINDS);
+	let kinds = $derived(
+		KINDS.filter((k) => !(momentary && k.id === 'dpi-shift') && !(needed && k.id === 'none') || k.id === kind)
+	);
 
 	const DEFAULTS: Partial<Record<Kind, string>> = {
 		media: 'volumeup',

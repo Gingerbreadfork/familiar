@@ -1,9 +1,17 @@
+<script lang="ts" module>
+	import type { ActionValue, BindingView } from '../types';
+
+	/** Each button's last single action and last set of several gestures, to bring back when asked. */
+	const kept = new Map<string, BindingView>();
+	/** Diagonal swipes removed with their switch, by button, to put back with it. */
+	const keptDiagonals = new Map<string, Record<string, ActionValue>>();
+</script>
+
 <script lang="ts">
 	import ActionPicker from '../ActionPicker.svelte';
 	import Switch from '../ui/Switch.svelte';
 	import { DIAGONALS, GESTURES, NORMALLY, summarize, type ButtonId } from '../actions';
 	import { app } from '../state.svelte';
-	import type { ActionValue, BindingView } from '../types';
 
 	interface Props {
 		button: ButtonId;
@@ -24,8 +32,7 @@
 	let mode = $derived(savedMode);
 	let showDiagonals = $state(false);
 	let diagonals = $derived(showDiagonals || DIAGONALS.some((d) => d.key in gestures));
-	/** The last setup before "As it comes", so picking a mode again brings it back. */
-	let kept: BindingView | null = null;
+	const slot = (which: 'single' | 'gestures') => `${button}:${which}`;
 
 	function modeOf(b: BindingView | null): Mode {
 		if (!b) return 'normal';
@@ -44,16 +51,25 @@
 		app.setButton(button, next, part);
 	}
 
+	/** Whether a setup holds gestures that one action cannot stand for. */
+	function several(b: BindingView | null): boolean {
+		return b?.kind === 'gestures' && Object.keys(b.gestures).some((k) => k !== 'tap' && k !== 'toggle');
+	}
+
 	function pickMode(m: Mode) {
 		if (m === mode) return;
-		const from = binding ?? kept;
+		const does = mainAction(binding);
+		if (several(binding)) kept.set(slot('gestures'), binding!);
+		// Gestures cut down to a click by hand are not wanted back.
+		else if (savedMode === 'gestures') kept.delete(slot('gestures'));
+		if (binding && !several(binding) && does && does !== 'none') kept.set(slot('single'), binding);
 		mode = m;
-		if (m === 'normal') {
-			kept = binding;
-			save(null);
-			return;
-		}
-		if (from && modeOf(from) === m) return save(from);
+		if (m === savedMode) return;
+		if (m === 'normal') return save(null);
+		const set = kept.get(slot('gestures'));
+		if (m === 'gestures' && set) return save(set);
+		// Several gestures give way only to an action picked before, or one chosen now.
+		const from = binding && !several(binding) ? binding : (kept.get(slot('single')) ?? null);
 		const action = mainAction(from);
 		if (!action || action === 'none') return;
 		if (m === 'one') save({ kind: 'direct', action });
@@ -77,10 +93,17 @@
 
 	function setDiagonals(on: boolean) {
 		showDiagonals = on;
-		if (!on && DIAGONALS.some((d) => d.key in gestures)) {
+		const set = DIAGONALS.filter((d) => d.key in gestures);
+		const gone = keptDiagonals.get(button);
+		if (!on && set.length) {
 			const next = { ...gestures };
-			for (const d of DIAGONALS) delete next[d.key];
+			for (const d of set) delete next[d.key];
+			keptDiagonals.set(button, Object.fromEntries(set.map((d) => [d.key, gestures[d.key]])));
 			save({ kind: 'gestures', gestures: next });
+		} else if (on && gone) {
+			const back = app.setButton(button, { kind: 'gestures', gestures: { ...gone, ...gestures } }, part);
+			// Switched off again meanwhile, they have been remembered afresh.
+			back.then((saved) => saved && keptDiagonals.get(button) === gone && keptDiagonals.delete(button));
 		}
 	}
 
@@ -127,8 +150,9 @@
 		<ActionPicker
 			label="Action to hold"
 			placeholder="Choose an action"
+			needed
 			value={gestures.toggle ?? null}
-			onchange={(action) => (action === 'none' ? pickMode('normal') : save({ kind: 'gestures', gestures: { toggle: action } }))}
+			onchange={(action) => save({ kind: 'gestures', gestures: { toggle: action } })}
 		/>
 	</div>
 {:else if mode === 'gestures'}
