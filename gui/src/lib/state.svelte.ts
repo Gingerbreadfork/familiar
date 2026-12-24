@@ -107,10 +107,18 @@ class AppState {
 	}
 
 	async start() {
-		api.waveforms().then((w) => (this.waveforms = w));
+		api.waveforms().then(
+			(w) => (this.waveforms = w),
+			() => {}
+		);
 		this.startUpdates();
 		await this.refresh();
-		await onDaemonChange(() => this.soon());
+		try {
+			await onDaemonChange(() => this.soon());
+		} catch (e) {
+			// Without this the window would go stale and never say so.
+			this.problem = this.#refreshProblem = String(e);
+		}
 	}
 
 	async startUpdates() {

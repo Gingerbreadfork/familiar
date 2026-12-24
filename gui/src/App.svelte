@@ -100,7 +100,7 @@
 				<div class="problem">
 					<p>Some settings did not reach the mouse:</p>
 					<ul>
-						{#each d.applyErrors as e (e)}<li>{e}</li>{/each}
+						{#each d.applyErrors as e, i (i)}<li>{e}</li>{/each}
 					</ul>
 				</div>
 			{/if}

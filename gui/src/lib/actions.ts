@@ -208,7 +208,7 @@ export function split(action: string | undefined | null): { kind: Kind; value: s
 	if (action === 'smartshift:toggle') return { kind: 'smartshift', value: '' };
 	const [kind, arg = ''] = action.split(/:(.*)/s);
 	if (kind === 'key' || kind === 'press') {
-		const media = MEDIA.find((m) => m.evdev === arg);
+		const media = MEDIA.find((m) => m.evdev === arg || m.id === arg);
 		if (media) return { kind: 'media', value: media.id };
 		return { kind: 'key', value: arg };
 	}
